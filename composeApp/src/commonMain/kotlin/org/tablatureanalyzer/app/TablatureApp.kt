@@ -1657,6 +1657,53 @@ private fun EditorPage(
             }
         }
         }
+        if (phoneLandscape) {
+            phoneQuickActions()
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = {
+                        addNoteMode = !addNoteMode
+                        if (addNoteMode) markerPlacement = null
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                ) { Text(if (addNoteMode) "Add note: On" else "Add note", fontSize = 12.sp) }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    OutlinedButton(onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) }, enabled = entryFret > 0, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("−") }
+                    Text("Fret $entryFret", modifier = Modifier.padding(horizontal = 2.dp), color = ink, fontSize = 12.sp)
+                    OutlinedButton(onClick = { entryFret = (entryFret + 1).coerceAtMost(24) }, enabled = entryFret < 24, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("+") }
+                }
+                Box {
+                    OutlinedButton(
+                        onClick = { showLengthMenu = true },
+                        modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        DurationGlyphIcon(selectedLengthCode, Modifier.size(20.dp, 18.dp))
+                        Text(" ▾", fontSize = 11.sp)
+                    }
+                    DropdownMenu(expanded = showLengthMenu, onDismissRequest = { showLengthMenu = false; durationMenuTargets = emptySet() }) {
+                        (1..12).forEach { code ->
+                            DropdownMenuItem(
+                                text = { Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp)); Text(legacyLengthLabel(code)) } },
+                                onClick = {
+                                    selectedLengthCode = code
+                                    if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
+                                    else if (selectedNotes.isNotEmpty()) onSetLength(selectedNotes, code)
+                                    else if (selectedEvent >= 0 && selectedString >= 0) onSetLength(setOf(NotePosition(selectedEvent, selectedString)), code)
+                                    showLengthMenu = false
+                                    durationMenuTargets = emptySet()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
         if (!phoneLayout) editorActions()
     }
     }
@@ -1942,13 +1989,13 @@ private fun ChordPage(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = compactLandscape && maxWidth > maxHeight
         if (landscape) {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                GuitarInputPanel(GuitarInputMode.CHORD_GUESS, tuning, naming, compactLandscape = true) { pitches, rankedGuess ->
-                    micPitchGuesses = pitches
-                    rankedGuess?.let { chordQuery = it.name(naming) }
-                }
-                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GuitarInputPanel(GuitarInputMode.CHORD_GUESS, tuning, naming, compactLandscape = true) { pitches, rankedGuess ->
+                            micPitchGuesses = pitches
+                            rankedGuess?.let { chordQuery = it.name(naming) }
+                        }
                         ChordBuilderCard(tuning, selectedFrets, selectedPitchClasses, detectedChord, chordQuery, { chordQuery = it }, naming, namingOverride, onNamingOverride, micPitchGuesses,
                             compactLandscape = true, tablatureStringGap = tablatureStringGap, showChordInput = false,
                             onFretsChanged = changeBuilderFrets,
@@ -1956,9 +2003,8 @@ private fun ChordPage(
                             onChoosePossibility = { chordQuery = it.name(naming) },
                             onClear = { changeBuilderFrets(List(tuning.size) { null }) })
                     }
-                    Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = chordQuery, onValueChange = { chordQuery = it }, placeholder = { Text("Name a chord") }, singleLine = true, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
-                        Spacer(Modifier.height(8.dp))
                         if (searchedChord == null) {
                             Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
