@@ -2498,7 +2498,12 @@ private fun ScalePage(
                                 DropdownMenu(keyExpanded, { keyExpanded = false }) { noteNames.indices.forEach { i -> DropdownMenuItem(text = { Text(noteName(i, naming)) }, onClick = { key = i; keyExpanded = false }) } }
                             }
                             Box(Modifier.weight(1f)) {
-                                OutlinedButton(onClick = { scaleExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text("${scale.name}  ▾", maxLines = 1) }
+                                OutlinedButton(
+                                    onClick = { scaleExpanded = true },
+                                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Scale: ${scale.name}; choose scale" }
+                                ) {
+                                    Text(scale.name, maxLines = 2, fontSize = 12.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
+                                }
                                 DropdownMenu(scaleExpanded, { scaleExpanded = false }) { scales.forEachIndexed { i, sc -> DropdownMenuItem(text = { Text(sc.name) }, onClick = { scaleIndex = i; scaleExpanded = false }) } }
                             }
                         }

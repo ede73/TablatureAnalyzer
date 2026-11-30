@@ -25,7 +25,7 @@ class ChordDatabase private constructor() {
 }
 
 /**
- * Port of the original generateHold algorithm: try every 0–3 fret pattern in each
+ * Port of the original generateHold algorithm: try every 0–4 fret pattern in each
  * of the twelve positions, then apply its chord-tone, root-count, barre, and
  * adjacent-unison filters. The result is calculated from the chord and tuning.
  */
@@ -37,7 +37,7 @@ private fun findOriginalFretPatterns(tuning: List<Int>, chord: ChordSymbol): Lis
     val results = mutableListOf<ChordVoicing>()
     val seen = mutableSetOf<List<Int>>()
     for (position in 0..11) {
-        for (encodedPattern in 0 until 4095) {
+        for (encodedPattern in 0 until 15_625) {
             val relativeFrets = decodeFretPattern(encodedPattern, tuning.size)
             val pitches = relativeFrets.mapIndexed { string, fret ->
                 ((position + fret + tuning[string]) % 12 + 12) % 12
@@ -47,7 +47,7 @@ private fun findOriginalFretPatterns(tuning: List<Int>, chord: ChordSymbol): Lis
             val rootCount = pitches.count { it == chord.root }
             if (rootCount < 2) continue
 
-            val fretCounts = IntArray(4)
+            val fretCounts = IntArray(5)
             relativeFrets.forEach { fretCounts[it]++ }
             val lowestFret = relativeFrets.minOf { position + it }
             var barreCandidate = lowestFret
@@ -95,8 +95,8 @@ private fun decodeFretPattern(encoded: Int, stringCount: Int): List<Int> {
     var remaining = encoded
     return IntArray(stringCount) { 0 }.also { frets ->
         for (string in stringCount - 1 downTo 0) {
-            frets[string] = remaining % 4
-            remaining /= 4
+            frets[string] = remaining % 5
+            remaining /= 5
         }
     }.toList()
 }
