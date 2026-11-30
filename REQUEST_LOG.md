@@ -4,6 +4,7 @@ Track the recent tab editor requests here so they can be checked without repeati
 
 | Request | Implementation | Verification |
 |---|---|---|
+| Preserve fixed tablature string geometry while adding Android phone-landscape and tablet-landscape layouts. | Added a landscape navigation rail and controls dialog on phones, compact guitar input and split chord layout for landscape, shared responsive string spacing on Tab/Scales/Chords, brighter strings, and a playback-start control. | Local commit `6d63b6c`; build and current-build screenshot remain pending because the shared Android build slot is reserved by another task. |
 | Use a dark palette throughout; replace the orange selected-note treatment with the app's teal accent. | Dark Material color scheme and dark canvas/card colors; selected notes use teal. | Desktop build passes; dark Tab, Scales, and Chords screens visually inspected. |
 | Dragging across empty staff space selects notes; it must not create a note. | Note insertion waits until pointer release; a drag follows rectangle selection. | Desktop build passes; drag-selection interaction checked without increasing note count. |
 | Make a selected bar line easy to deselect. | Clicking the selected bar again clears it; a Clear selection control appears for bars and notes. | Desktop build passes; bar selection and clear control appeared in the running UI. |
