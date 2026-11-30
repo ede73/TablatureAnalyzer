@@ -234,14 +234,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                             label = { Text("BPM") },
                             singleLine = true
                         )
-                        PlatformMidiPlayerButton(
-                            document,
-                            durationEditedEventIndex.takeIf { page == 0 && it >= 0 },
-                            durationPreviewRequestId,
-                            playheadEventIndex,
-                            selectedPlaybackRange,
-                            playbackResetRequestId
-                        ) { eventIndex -> playingEventIndex = eventIndex ?: -1 }
+                        if (!phoneLayout) PlatformMidiPlayerButton(document, durationEditedEventIndex.takeIf { page == 0 && it >= 0 }, durationPreviewRequestId, playheadEventIndex, selectedPlaybackRange, playbackResetRequestId) { eventIndex -> playingEventIndex = eventIndex ?: -1 }
                         OutlinedButton(onClick = {
                             playheadEventIndex = 0
                             selectedPlaybackRange = null
@@ -277,7 +270,43 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                         })
                         OutlinedButton(onClick = { showImport = true }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) { Text("Paste") }
                         PlatformSaveProjectButton(TabCodec.encodeInternal(document))
+                        PlatformSaveMusicXmlButton(MusicXmlCodec.encode(document))
+                        OutlinedButton(onClick = ::undoDocument, enabled = undoHistory.isNotEmpty(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("↶ Undo") }
+                        OutlinedButton(onClick = ::redoDocument, enabled = redoHistory.isNotEmpty(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("↷ Redo") }
                     }
+                }
+            }
+            val phonePlaybackButton: @Composable () -> Unit = {
+                PlatformMidiPlayerButton(document, durationEditedEventIndex.takeIf { it >= 0 }, durationPreviewRequestId, playheadEventIndex, selectedPlaybackRange, playbackResetRequestId) { eventIndex -> playingEventIndex = eventIndex ?: -1 }
+            }
+            val phonePlaybackOptions: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = tempoInput,
+                            onValueChange = { value ->
+                                tempoInput = value.filter(Char::isDigit).take(3)
+                                tempoInput.toIntOrNull()?.takeIf { it in 20..400 }?.let { bpm ->
+                                    updateDocument(document.copy(tempoChanges = listOf(TabTempoChange(0, bpm)) + document.tempoChanges.filter { it.eventIndex > 0 }), "tempo")
+                                }
+                            },
+                            modifier = Modifier.width(92.dp),
+                            label = { Text("BPM") },
+                            singleLine = true
+                        )
+                        OutlinedButton(onClick = { playheadEventIndex = 0; selectedPlaybackRange = null }) { Text("⏮ Start") }
+                    }
+                    RadioOption("Preview next note", upcomingNoteZoomEnabled) { upcomingNoteZoomEnabled = !upcomingNoteZoomEnabled }
+                }
+            }
+            val phoneRecordingControls: @Composable () -> Unit = {
+                GuitarInputPanel(GuitarInputMode.TAB_RECORD, document.tuning, tabNaming, compactPortrait = true) { pitches, _ ->
+                    val event = tabEventForPitches(document.tuning, pitches) ?: return@GuitarInputPanel
+                    val eventIndex = document.events.size
+                    updateDocument(document.copy(events = document.events + event))
+                    selectedEvent = eventIndex
+                    selectedString = event.frets.indexOfFirst { it != null }
+                    playheadEventIndex = eventIndex
                 }
             }
         Row(Modifier.fillMaxSize()) {
@@ -345,9 +374,13 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     onNamingOverride = { tabNamingOverride = it },
                     phoneLayout = phoneLayout,
                     phoneLandscape = phoneLandscape,
+                    selectedPlaybackRange = selectedPlaybackRange,
                     openControlsRequest = openTabControlsRequest,
                     globalControls = editorHeader,
                     phoneQuickActions = phoneQuickActions,
+                    phonePlaybackButton = phonePlaybackButton,
+                    phonePlaybackOptions = phonePlaybackOptions,
+                    phoneRecordingControls = phoneRecordingControls,
                     actions = EditorPageActions(
                         onSelectPart = { partId ->
                             if (partId != document.activePart.id) {
@@ -754,9 +787,13 @@ private fun EditorPage(
     onNamingOverride: (ChordNamingSystem?) -> Unit,
     phoneLayout: Boolean,
     phoneLandscape: Boolean,
+    selectedPlaybackRange: IntRange?,
     openControlsRequest: Int,
     globalControls: @Composable () -> Unit,
     phoneQuickActions: @Composable () -> Unit,
+    phonePlaybackButton: @Composable () -> Unit,
+    phonePlaybackOptions: @Composable () -> Unit,
+    phoneRecordingControls: @Composable () -> Unit,
     actions: EditorPageActions,
 ) {
     val onSelectPart = actions.onSelectPart
@@ -1136,20 +1173,21 @@ private fun EditorPage(
                     }
                 },
             ) {
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
+                Column(Modifier.fillMaxWidth()) {
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
                         onClick = {
                             addNoteMode = !addNoteMode
                             if (addNoteMode) markerPlacement = null
                         },
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                    ) { Text(if (addNoteMode) "Add note: On" else "Add note") }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        ) { Text(if (addNoteMode) "Add note: On" else "Add note") }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         OutlinedButton(
                             onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) },
                             enabled = entryFret > 0,
@@ -1161,8 +1199,8 @@ private fun EditorPage(
                             enabled = entryFret < 24,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) { Text("+") }
-                    }
-                    Box {
+                        }
+                        Box {
                         OutlinedButton(
                             onClick = { showLengthMenu = true },
                             modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" },
@@ -1194,15 +1232,29 @@ private fun EditorPage(
                                 )
                             }
                         }
+                        }
                     }
+                    Text(
+                        if (addNoteMode) "Tap a string line to add fret $entryFret." else "Choose Add note, then tap a string line to enter a note.",
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        color = muted,
+                        fontSize = 11.sp
+                    )
                 }
-                Text(
-                    if (addNoteMode) "Tap a string line to add fret $entryFret. Change fret above before adding." else "Choose Add note, then tap a string line to enter a note.",
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp),
-                    color = muted,
-                    fontSize = 11.sp
-                )
             }
+            PhoneCollapsibleControlSection(
+                title = "Playback",
+                summary = "${document.tempoChanges.firstOrNull { it.eventIndex == 0 }?.beatsPerMinute ?: 120} BPM · ${if (selectedPlaybackRange != null) "passage loop" else "full tab"}",
+                preferenceKey = "phoneTabPlaybackControlsExpanded",
+                trailingContent = phonePlaybackButton,
+                content = phonePlaybackOptions
+            )
+            PhoneCollapsibleControlSection(
+                title = "Recording",
+                summary = "Microphone note capture",
+                preferenceKey = "phoneTabRecordingControlsExpanded",
+                content = phoneRecordingControls
+            )
         }
         Card(
             modifier = Modifier.weight(1f),
@@ -1774,6 +1826,10 @@ private fun EditorPage(
         }
         if (phoneLandscape) {
             phoneQuickActions()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                phonePlaybackButton()
+                Text("${document.tempoChanges.firstOrNull { it.eventIndex == 0 }?.beatsPerMinute ?: 120} BPM", modifier = Modifier.padding(start = 8.dp), color = muted, fontSize = 11.sp)
+            }
             FlowRow(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
