@@ -48,12 +48,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -64,6 +64,7 @@ private val paper = Color(0xFF121715)
 private val surface = Color(0xFF1B2220)
 private val surfaceRaised = Color(0xFF252F2B)
 private val line = Color(0xFF74827D)
+private val stringLine = Color(0xFFB1BCB7)
 private val muted = Color(0xFFA5B0AB)
 private val highlight = Color(0xFF79C7B2)
 private val selection = Color(0xFF294A3F)
@@ -190,6 +191,9 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
             // Use the shorter window edge so a phone stays in the compact
             // controls-drawer layout after rotating to landscape.
             val phoneLayout = minOf(maxWidth, maxHeight) < 600.dp
+            val phoneLandscape = IsAndroidPlatform && phoneLayout && maxWidth > maxHeight
+            val tabletLandscape = IsAndroidPlatform && !phoneLayout && maxWidth > maxHeight
+            val appStringGap = if (phoneLayout) 20.dp else 32.dp
             val editorHeader: @Composable () -> Unit = {
                 if (page == 0) {
                     Spacer(Modifier.height(6.dp))
@@ -236,12 +240,16 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                             selectedPlaybackRange,
                             playbackResetRequestId
                         ) { eventIndex -> playingEventIndex = eventIndex ?: -1 }
+                        OutlinedButton(onClick = {
+                            playheadEventIndex = 0
+                            selectedPlaybackRange = null
+                        }) { Text("⏮ Start") }
                         RadioOption("Preview next note", upcomingNoteZoomEnabled) {
                             upcomingNoteZoomEnabled = !upcomingNoteZoomEnabled
                         }
                     }
                     Spacer(Modifier.height(4.dp))
-                    GuitarInputPanel(GuitarInputMode.TAB_RECORD, document.tuning, tabNaming) { pitches, _ ->
+                    GuitarInputPanel(GuitarInputMode.TAB_RECORD, document.tuning, tabNaming, compactLandscape = phoneLandscape || tabletLandscape) { pitches, _ ->
                         val event = tabEventForPitches(document.tuning, pitches) ?: return@GuitarInputPanel
                         val eventIndex = document.events.size
                         updateDocument(document.copy(events = document.events + event))
@@ -251,8 +259,31 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     }
                 }
             }
+        Row(Modifier.fillMaxSize()) {
+            if (phoneLandscape) {
+                Column(
+                    Modifier.width(48.dp).fillMaxHeight().background(surface).padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    listOf("T\nA\nB", "S\nC\nA\nL\nE\nS", "C\nH\nO\nR\nD\nS").forEachIndexed { index, label ->
+                        Box(
+                            Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 4.dp, vertical = 3.dp)
+                                .background(if (page == index) selection else Color.Transparent, RoundedCornerShape(10.dp))
+                                .clickable { page = index },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label, fontSize = 8.sp, lineHeight = 9.sp, color = if (page == index) green else muted, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open controls" }) {
+                        Text("☰", color = green, fontSize = 18.sp)
+                    }
+                    NamingSelector("Default", defaultNaming, allowDefault = false) { defaultNaming = it ?: ChordNamingSystem.US }
+                }
+            }
         Column(
-            Modifier.fillMaxSize().background(paper).padding(horizontal = if (phoneLayout) 4.dp else 18.dp, vertical = if (phoneLayout) 2.dp else 14.dp)
+            Modifier.weight(1f).fillMaxHeight().background(paper).padding(horizontal = if (phoneLayout) 4.dp else 18.dp, vertical = if (phoneLayout) 2.dp else 14.dp)
                 .onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown || (!event.isMetaPressed && !event.isCtrlPressed)) false
                     else when {
@@ -263,7 +294,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     }
                 }
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (!phoneLandscape) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TabRow(selectedTabIndex = page, modifier = Modifier.weight(1f)) {
                     listOf("Tab editor", "Scales", "Chords").forEachIndexed { i, label ->
                         Tab(selected = page == i, onClick = { page = i }, text = { Text(if (phoneLayout && i == 0) "Tab" else label, maxLines = 1) })
@@ -278,7 +309,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                 }
             }
             if (!phoneLayout) editorHeader()
-            Spacer(Modifier.height(6.dp))
+            if (!phoneLandscape) Spacer(Modifier.height(6.dp))
             if (page == 0) {
                 EditorPage(
                     document = document,
@@ -292,6 +323,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     namingOverride = tabNamingOverride,
                     onNamingOverride = { tabNamingOverride = it },
                     phoneLayout = phoneLayout,
+                    phoneLandscape = phoneLandscape,
                     openControlsRequest = openTabControlsRequest,
                     globalControls = editorHeader,
                     actions = EditorPageActions(
@@ -422,10 +454,11 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     ),
                 )
             } else if (page == 1) {
-                ScalePage(document.tuning, chordDatabase, chordDatabaseLoaded, defaultNaming)
+                ScalePage(document.tuning, chordDatabase, chordDatabaseLoaded, defaultNaming, appStringGap.takeIf { IsAndroidPlatform })
             } else {
-                ChordPage(document.tuning, chordDatabase, chordDatabaseLoaded, chordNaming, chordNamingOverride, { chordNamingOverride = it })
+                ChordPage(document.tuning, chordDatabase, chordDatabaseLoaded, chordNaming, chordNamingOverride, { chordNamingOverride = it }, phoneLandscape || tabletLandscape, appStringGap.takeIf { IsAndroidPlatform })
             }
+        }
         }
         if (showImport) {
             AlertDialog(onDismissRequest = { showImport = false }, title = { Text("Paste tab, MusicXML, or project") },
@@ -633,6 +666,7 @@ private fun EditorPage(
     namingOverride: ChordNamingSystem?,
     onNamingOverride: (ChordNamingSystem?) -> Unit,
     phoneLayout: Boolean,
+    phoneLandscape: Boolean,
     openControlsRequest: Int,
     globalControls: @Composable () -> Unit,
     actions: EditorPageActions,
@@ -660,6 +694,8 @@ private fun EditorPage(
     val onDelete = actions.onDelete
     val onGroupTransform = actions.onGroupTransform
     val textMeasurer = rememberTextMeasurer()
+    val tabStringGap = if (phoneLandscape) 20.dp else 32.dp
+    val tabSystemMinHeight = if (phoneLayout) 152.dp else 206.dp
     var dragTargetString by remember { mutableIntStateOf(-1) }
     var dragTargetFret by remember { mutableIntStateOf(-1) }
     var heldNote by remember { mutableStateOf<NotePosition?>(null) }
@@ -730,8 +766,10 @@ private fun EditorPage(
     }
     val mobileControlsDrawer = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
+    var showLandscapeControls by remember { mutableStateOf(false) }
     LaunchedEffect(openControlsRequest) {
-        if (phoneLayout && openControlsRequest > 0) mobileControlsDrawer.open()
+        if (phoneLandscape && openControlsRequest > 0) showLandscapeControls = true
+        else if (phoneLayout && openControlsRequest > 0) mobileControlsDrawer.open()
     }
     fun applyFretLimitEdit(operation: GroupFretOperation, input: String) {
         val limit = input.toIntOrNull()?.takeIf { it in 0..36 } ?: return
@@ -926,9 +964,9 @@ private fun EditorPage(
     }
     ModalNavigationDrawer(
         drawerState = mobileControlsDrawer,
-        gesturesEnabled = phoneLayout,
+        gesturesEnabled = phoneLayout && !phoneLandscape,
         drawerContent = {
-            if (phoneLayout) {
+            if (phoneLayout && !phoneLandscape) {
                 ModalDrawerSheet(
                     modifier = Modifier.fillMaxHeight().widthIn(max = 360.dp),
                     drawerContainerColor = surface
@@ -976,11 +1014,11 @@ private fun EditorPage(
                 ) {
                     if (document.events.isEmpty()) {
                         Canvas(
-                                Modifier.fillMaxWidth().height(maxOf(206.dp, 52.dp + 32.dp * (document.tuning.size - 1))).background(paper, RoundedCornerShape(12.dp))
+                                Modifier.fillMaxWidth().height(maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1))).background(paper, RoundedCornerShape(12.dp))
                                     .pointerInput(addNoteMode, markerPlacement, selectedLengthCode, document.tuning) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
-                                            val string = ((down.position.y - 26.dp.toPx()) / 32.dp.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                            val string = ((down.position.y - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                             val left = 38.dp.toPx()
                                             val columnGap = 62.dp.toPx()
                                             val event = (((down.position.x - left) / columnGap).roundToInt() - 1).coerceAtLeast(0)
@@ -1015,11 +1053,11 @@ private fun EditorPage(
                                         }
                                     }
                             ) {
-                                val rowGap = 32.dp.toPx()
+                                val rowGap = tabStringGap.toPx()
                                 val left = 38.dp.toPx()
                                 document.tuning.forEachIndexed { string, _ ->
                                     val y = 26.dp.toPx() + rowGap * string
-                                    drawLine(line, Offset(left, y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 1.4f)
+                                    drawLine(stringLine, Offset(left, y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 1.7f)
                                     drawText(textMeasurer, stringLabel(document.activePart, string, naming), Offset(5f, y - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 12.sp))
                                 }
                             }
@@ -1034,7 +1072,7 @@ private fun EditorPage(
                             val leftPx = with(density) { 38.dp.toPx() }
                             val columnsPerSystem = ((constraints.maxWidth.toFloat() - leftPx - with(density) { 8.dp.toPx() }) / colGapPx).toInt().coerceAtLeast(1)
                             val systems = ((document.events.size + columnsPerSystem - 1) / columnsPerSystem).coerceAtLeast(1)
-                            val systemHeight = maxOf(206.dp, 52.dp + 32.dp * (document.tuning.size - 1))
+                            val systemHeight = maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1))
                             LaunchedEffect(playingEventIndex, columnsPerSystem, systemHeight) {
                                 val activeSystem = if (playingEventIndex < 0) -1 else (playingEventIndex / columnsPerSystem).coerceIn(0, systems - 1)
                                 if (activeSystem >= 0) {
@@ -1083,9 +1121,9 @@ private fun EditorPage(
                                         val rawEvent = system * columnsPerSystem + localColumn
                                         val startEvent = if (addNoteMode || markerPlacement != null) rawEvent.coerceAtLeast(0) else rawEvent.coerceIn(0, document.events.lastIndex.coerceAtLeast(0))
                                         val localY = down.position.y - system * systemHeight.toPx()
-                                        val startString = ((localY - 26.dp.toPx()) / (32.dp.toPx())).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                        val startString = ((localY - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                         if (downEvent.buttons.isSecondaryPressed) {
-                                            val hit = nearestNoteAt(document, down.position, systemHeight.toPx(), leftPx, colGapPx, columnsPerSystem, 26.dp.toPx(), 32.dp.toPx(), 22.dp.toPx())
+                                            val hit = nearestNoteAt(document, down.position, systemHeight.toPx(), leftPx, colGapPx, columnsPerSystem, 26.dp.toPx(), tabStringGap.toPx(), 22.dp.toPx())
                                             if (hit != null) {
                                                 selectedBarEvent = -1
                                                 selectedNotes = setOf(hit)
@@ -1138,7 +1176,7 @@ private fun EditorPage(
                                             val eventSystem = eventIndex / columnsPerSystem
                                             val local = eventIndex % columnsPerSystem
                                             val x = leftPx + colGapPx * (local + 1)
-                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + 32.dp.toPx() * ((document.tuning.size - 1) / 2f)
+                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + tabStringGap.toPx() * ((document.tuning.size - 1) / 2f)
                                             kotlin.math.abs(down.position.x - x) <= 18.dp.toPx() && kotlin.math.abs(down.position.y - y) <= 24.dp.toPx()
                                         }
                                         if (clickedRestEvent != null) {
@@ -1215,7 +1253,7 @@ private fun EditorPage(
                                                 val targetLocalY = change.position.y - targetSystem * systemHeight.toPx()
                                                 val horizontalDrag = kotlin.math.abs(noteDragDelta.x) > kotlin.math.abs(noteDragDelta.y)
                                                 dragTargetString = if (!horizontalDrag) {
-                                                    ((targetLocalY - 26.dp.toPx()) / 32.dp.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                                    ((targetLocalY - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                                 } else startString
                                                 val originalFret = document.events.getOrNull(startEvent)?.frets?.getOrNull(startString)
                                                 val fretDelta = (noteDragDelta.x / 20.dp.toPx()).roundToInt()
@@ -1255,7 +1293,7 @@ private fun EditorPage(
                                                 noteDragDelta = change.position - down.position
                                                 val targetSystem = (change.position.y / systemHeight.toPx()).toInt().coerceIn(0, systems - 1)
                                                 val targetLocalY = change.position.y - targetSystem * systemHeight.toPx()
-                                                val target = ((targetLocalY - 26.dp.toPx()) / 32.dp.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                                val target = ((targetLocalY - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                                 val horizontalDrag = kotlin.math.abs(noteDragDelta.x) > kotlin.math.abs(noteDragDelta.y)
                                                 dragTargetString = if (horizontalDrag) startString else target
                                                 val originalFret = document.events.getOrNull(startEvent)?.frets?.getOrNull(startString)
@@ -1301,7 +1339,7 @@ private fun EditorPage(
                                                     val x = leftPx + colGapPx * (local + 1)
                                                     event.frets.mapIndexedNotNull { stringIndex, fret ->
                                                         if (fret == null) null else {
-                                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + 32.dp.toPx() * stringIndex
+                                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + tabStringGap.toPx() * stringIndex
                                                             NotePosition(eventIndex, stringIndex).takeIf { x in rect.left..rect.right && y in rect.top..rect.bottom }
                                                         }
                                                     }
@@ -1314,14 +1352,14 @@ private fun EditorPage(
                                     }
                                 }) {
                                 val systemHeightPx = systemHeight.toPx()
-                                val rowGap = 32.dp.toPx()
+                                val rowGap = tabStringGap.toPx()
                                 val left = leftPx
                                 repeat(systems) { system ->
                                     val top = system * systemHeightPx
                                     if (system > 0) drawLine(muted.copy(alpha = 0.22f), Offset(0f, top), Offset(size.width, top), 1f)
                                     for (s in document.tuning.indices) {
                                         val y = top + 26.dp.toPx() + rowGap * s
-                                        drawLine(line, Offset(left, y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 1.4f)
+                                        drawLine(stringLine, Offset(left, y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 1.7f)
                                         drawText(textMeasurer, stringLabel(document.activePart, s, naming), Offset(5f, y - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 12.sp))
                                     }
                                 }
@@ -1561,6 +1599,25 @@ private fun RepeatCountDragControl(repeatCount: Int, onAdjust: (Int) -> Unit) {
             Text("×$repeatCount", color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
     }
+    if (phoneLandscape && showLandscapeControls) {
+        AlertDialog(
+            onDismissRequest = { showLandscapeControls = false },
+            title = {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Controls", Modifier.weight(1f))
+                    TextButton(onClick = { showLandscapeControls = false }) { Text("Done") }
+                }
+            },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
+                    globalControls()
+                    editorActions()
+                }
+            },
+            confirmButton = {}
+        )
+    }
 }
 
 private fun legacyLengthLabel(code: Int): String = when (code) {
@@ -1738,7 +1795,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRestGlyph(code:
 }
 
 @Composable
-private fun ChordPage(tuning: List<Int>, database: ChordDatabase, databaseLoaded: Boolean, naming: ChordNamingSystem, namingOverride: ChordNamingSystem?, onNamingOverride: (ChordNamingSystem?) -> Unit) {
+private fun ChordPage(tuning: List<Int>, database: ChordDatabase, databaseLoaded: Boolean, naming: ChordNamingSystem, namingOverride: ChordNamingSystem?, onNamingOverride: (ChordNamingSystem?) -> Unit, compactLandscape: Boolean = false, tablatureStringGap: Dp? = null) {
     var selectedFrets by remember(tuning) { mutableStateOf(List<Int?>(tuning.size) { null }) }
     var micPitchGuesses by remember(tuning) { mutableStateOf(emptyList<Int>()) }
     val selectedPitchClasses = remember(tuning, selectedFrets) {
@@ -1756,17 +1813,51 @@ private fun ChordPage(tuning: List<Int>, database: ChordDatabase, databaseLoaded
         val notes = frets.mapIndexedNotNull { string, fret -> fret?.let { ((tuning[string] + it) % 12 + 12) % 12 } }.toSet()
         chordQuery = identifyChord(notes)?.name(naming).orEmpty()
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GuitarInputPanel(GuitarInputMode.CHORD_GUESS, tuning, naming) { pitches, rankedGuess ->
-            micPitchGuesses = pitches
-            rankedGuess?.let { chordQuery = it.name(naming) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val landscape = compactLandscape && maxWidth > maxHeight
+        if (landscape) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                GuitarInputPanel(GuitarInputMode.CHORD_GUESS, tuning, naming, compactLandscape = true) { pitches, rankedGuess ->
+                    micPitchGuesses = pitches
+                    rankedGuess?.let { chordQuery = it.name(naming) }
+                }
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                        ChordBuilderCard(tuning, selectedFrets, selectedPitchClasses, detectedChord, chordQuery, { chordQuery = it }, naming, namingOverride, onNamingOverride, micPitchGuesses,
+                            compactLandscape = true, tablatureStringGap = tablatureStringGap, showChordInput = false,
+                            onFretsChanged = changeBuilderFrets,
+                            possibilities = detectedPossibilities,
+                            onChoosePossibility = { chordQuery = it.name(naming) },
+                            onClear = { changeBuilderFrets(List(tuning.size) { null }) })
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                        OutlinedTextField(value = chordQuery, onValueChange = { chordQuery = it }, placeholder = { Text("Name a chord") }, singleLine = true, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
+                        Spacer(Modifier.height(8.dp))
+                        if (searchedChord == null) {
+                            Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Chord shapes", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold)
+                                    Text("Enter a chord name or select notes to see playable shapes.", fontSize = 13.sp, color = muted)
+                                }
+                            }
+                        } else ChordLookupPanel(searchedChord, voicings, databaseLoaded, changeBuilderFrets, naming)
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GuitarInputPanel(GuitarInputMode.CHORD_GUESS, tuning, naming) { pitches, rankedGuess ->
+                    micPitchGuesses = pitches
+                    rankedGuess?.let { chordQuery = it.name(naming) }
+                }
+                ChordBuilderCard(tuning, selectedFrets, selectedPitchClasses, detectedChord, chordQuery, { chordQuery = it }, naming, namingOverride, onNamingOverride, micPitchGuesses, tablatureStringGap = tablatureStringGap,
+                    onFretsChanged = changeBuilderFrets,
+                    possibilities = detectedPossibilities,
+                    onChoosePossibility = { chordQuery = it.name(naming) },
+                    onClear = { changeBuilderFrets(List(tuning.size) { null }) })
+                ChordLookupPanel(searchedChord, voicings, databaseLoaded, changeBuilderFrets, naming)
+            }
         }
-        ChordBuilderCard(tuning, selectedFrets, selectedPitchClasses, detectedChord, chordQuery, { chordQuery = it }, naming, namingOverride, onNamingOverride, micPitchGuesses,
-            onFretsChanged = changeBuilderFrets,
-            possibilities = detectedPossibilities,
-            onChoosePossibility = { chordQuery = it.name(naming) },
-            onClear = { changeBuilderFrets(List(tuning.size) { null }) })
-        ChordLookupPanel(searchedChord, voicings, databaseLoaded, changeBuilderFrets, naming)
     }
 }
 
@@ -1813,6 +1904,9 @@ private fun ChordBuilderCard(
     namingOverride: ChordNamingSystem?,
     onNamingOverride: (ChordNamingSystem?) -> Unit,
     micPitchGuesses: List<Int>,
+    compactLandscape: Boolean = false,
+    tablatureStringGap: Dp? = null,
+    showChordInput: Boolean = true,
     onFretsChanged: (List<Int?>) -> Unit,
     possibilities: List<ChordSymbol>,
     onChoosePossibility: (ChordSymbol) -> Unit,
@@ -1824,8 +1918,19 @@ private fun ChordBuilderCard(
     val chartLabelWidth = 64.dp
     val fretCellWidth = 58.dp
     Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().padding(if (compactLandscape) 8.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 2.dp else 0.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+              val compactHeader = compactLandscape || maxWidth < 600.dp
+              if (compactHeader) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  if (showChordInput) OutlinedTextField(value = chordQuery, onValueChange = onChordQueryChange, placeholder = { Text("Name a chord") }, singleLine = true, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NamingSelector("Chord names", namingOverride, inherited = naming, onSelect = onNamingOverride)
+                    Text("${selectedFrets.count { it != null }} / ${tuning.size}", fontSize = 12.sp, color = muted)
+                    TextButton(onClick = { showInstructions = !showInstructions }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text(if (showInstructions) "Hide help" else "How to", fontSize = 12.sp) }
+                  }
+                }
+              } else Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = chordQuery,
                     onValueChange = onChordQueryChange,
@@ -1840,40 +1945,49 @@ private fun ChordBuilderCard(
                 TextButton(onClick = { showInstructions = !showInstructions }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                     Text(if (showInstructions) "Hide help" else "How to", fontSize = 12.sp)
                 }
+              }
             }
             if (showInstructions) {
                 Text("Tap a fret for each string. Fret 0 is open; tap × to mute a string. A matching chord name appears below.", fontSize = 12.sp, color = muted)
             }
-            Text(
+            if (!compactLandscape || micPitchGuesses.isNotEmpty()) Text(
                 if (micPitchGuesses.isEmpty()) "Mic pitch guesses · none detected" else
                     "Mic pitch guesses · orange · ${micPitchGuesses.sorted().joinToString(" · ") { "${noteName(it, naming)} (${it})" }}",
                 fontSize = 11.sp,
-                color = if (micPitchGuesses.isEmpty()) muted else Color(0xFFE6A34C)
+                color = if (micPitchGuesses.isEmpty()) muted else Color(0xFFE6A34C),
+                maxLines = if (compactLandscape) 1 else Int.MAX_VALUE
             )
             Spacer(Modifier.height(4.dp))
-            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                Canvas(Modifier.width(chartLabelWidth + fretCellWidth * 13).height((tuning.size * 48 + 38).dp).pointerInput(tuning, selectedFrets) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val responsivePhoneChart = maxWidth < 600.dp
+                val labelWidthDp = if (responsivePhoneChart) 42.dp else chartLabelWidth
+                val cellWidthDp = if (responsivePhoneChart) ((maxWidth - labelWidthDp) / 13).coerceAtLeast(22.dp) else fretCellWidth
+                val rowHeightDp = tablatureStringGap ?: when { compactLandscape -> 20.dp; responsivePhoneChart -> 42.dp; else -> 48.dp }
+                val stringTopDp = if (tablatureStringGap != null) 24.dp else 0.dp
+                val chartHeight = if (tablatureStringGap != null) stringTopDp + rowHeightDp * (tuning.size - 1).toFloat() + 20.dp else rowHeightDp * tuning.size.toFloat() + 38.dp
+                Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                Canvas(Modifier.width(labelWidthDp + cellWidthDp * 13f).height(chartHeight).pointerInput(tuning, selectedFrets, cellWidthDp, rowHeightDp, stringTopDp) {
                     detectTapGestures { tap ->
-                        val rowGap = size.height / (tuning.size + 1)
-                        val string = ((tap.y / rowGap).roundToInt() - 1).coerceIn(0, tuning.lastIndex)
-                        val labelWidthPx = chartLabelWidth.toPx()
-                        val fret = if (tap.x < labelWidthPx) null else ((tap.x - labelWidthPx) / fretCellWidth.toPx()).toInt().coerceIn(0, 12)
+                        val rowGap = rowHeightDp.toPx()
+                        val string = ((tap.y - stringTopDp.toPx()) / rowGap).roundToInt().coerceIn(0, tuning.lastIndex)
+                        val labelWidthPx = labelWidthDp.toPx()
+                        val fret = if (tap.x < labelWidthPx) null else ((tap.x - labelWidthPx) / cellWidthDp.toPx()).toInt().coerceIn(0, 12)
                         val updated = selectedFrets.toMutableList()
                         updated[string] = if (fret == null || updated[string] == fret) null else fret
                         onFretsChanged(updated)
                     }
                 }) {
-                    val labelWidth = chartLabelWidth.toPx()
-                    val cellWidth = fretCellWidth.toPx()
-                    val rowGap = size.height / (tuning.size + 1)
+                    val labelWidth = labelWidthDp.toPx()
+                    val cellWidth = cellWidthDp.toPx()
+                    val rowGap = rowHeightDp.toPx()
                     val gridRight = labelWidth + cellWidth * 13
                     for (fret in 0..12) {
                         val x = labelWidth + (fret + 0.5f) * cellWidth
                         drawText(textMeasurer, fret.toString(), Offset(x - 4.dp.toPx(), 3.dp.toPx()), style = TextStyle(color = muted, fontSize = 10.sp))
                     }
                     for (string in tuning.indices) {
-                        val y = rowGap * (string + 1)
-                        drawLine(line, Offset(labelWidth, y), Offset(gridRight, y), 1.4f)
+                        val y = if (tablatureStringGap != null) stringTopDp.toPx() + rowGap * string else rowGap * (string + 1)
+                        drawLine(stringLine, Offset(labelWidth, y), Offset(gridRight, y), 1.7f)
                         drawText(textMeasurer, stringNames.getOrElse(string) { "S${string + 1}" }, Offset(34.dp.toPx(), y - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 12.sp, fontWeight = FontWeight.Bold))
                         val activeFret = selectedFrets[string]
                         val stringMarker = activeFret?.let { fret -> noteName(tuning[string] + fret, naming) } ?: "×"
@@ -1896,6 +2010,7 @@ private fun ChordBuilderCard(
                             drawText(textMeasurer, fret.toString(), Offset(x - 4.dp.toPx(), y - 7.dp.toPx()), style = TextStyle(color = paper, fontSize = 10.sp, fontWeight = FontWeight.Bold))
                         }
                     }
+                }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -1985,7 +2100,7 @@ private fun VoicingCard(voicing: ChordVoicing, onClick: (() -> Unit)? = null, na
 }
 
 @Composable
-private fun ScalePage(tuning: List<Int>, database: ChordDatabase, databaseLoaded: Boolean, naming: ChordNamingSystem) {
+private fun ScalePage(tuning: List<Int>, database: ChordDatabase, databaseLoaded: Boolean, naming: ChordNamingSystem, tablatureStringGap: Dp? = null) {
     val textMeasurer = rememberTextMeasurer()
     var key by remember { mutableIntStateOf(0) }
     var scaleIndex by remember { mutableIntStateOf(0) }
@@ -2035,14 +2150,16 @@ private fun ScalePage(tuning: List<Int>, database: ChordDatabase, databaseLoaded
                 }
                 Spacer(Modifier.height(8.dp))
                 val noteSet = scale.steps.map { (it + key) % 12 }.toSet()
-                Canvas(Modifier.fillMaxWidth().height((tuning.size * 54 + 26).dp)) {
-                    val gapY = size.height / (tuning.size + 1)
+                val scaleBoardHeight = if (tablatureStringGap == null) (tuning.size * 54 + 26).dp else 50.dp + tablatureStringGap * (tuning.size - 1).toFloat()
+                Canvas(Modifier.fillMaxWidth().height(scaleBoardHeight)) {
+                    val gapY = tablatureStringGap?.toPx() ?: size.height / (tuning.size + 1)
+                    val firstStringY = if (tablatureStringGap != null) 24.dp.toPx() else gapY
                     val gapX = size.width / 14f
                     val nodeRadius = minOf(18.dp.toPx(), gapX * 0.4f, gapY * 0.4f)
                     val noteTextStyle = TextStyle(color = paper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     for (s in tuning.indices) {
-                        val y = gapY * (s + 1)
-                        drawLine(line, Offset(0f, y), Offset(size.width, y), 1.4f)
+                        val y = if (tablatureStringGap != null) firstStringY + gapY * s else gapY * (s + 1)
+                        drawLine(stringLine, Offset(0f, y), Offset(size.width, y), 1.7f)
                         for (fret in 0..12) {
                             val pitch = tuning[s] + fret
                             val pitchClass = ((pitch % 12) + 12) % 12

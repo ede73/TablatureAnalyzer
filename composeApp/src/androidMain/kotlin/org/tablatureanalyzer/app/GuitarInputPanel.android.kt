@@ -46,6 +46,7 @@ actual fun GuitarInputPanel(
     mode: GuitarInputMode,
     tuning: List<Int>,
     naming: ChordNamingSystem,
+    compactLandscape: Boolean,
     onDetectedPitches: (List<Int>, ChordSymbol?) -> Unit
 ) {
     var panelExpanded by remember(mode) {
@@ -163,7 +164,7 @@ actual fun GuitarInputPanel(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(12.dp)
     ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(if (compactLandscape) 8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (listening) {
                     OutlinedButton(onClick = ::stopCapture) { Text("■ Stop") }
@@ -171,17 +172,25 @@ actual fun GuitarInputPanel(
                     Button(onClick = ::startCapture) { Text(if (permissionGranted) "🎙 Listen" else "Allow microphone") }
                 }
                 Text(status, modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                if (compactLandscape) {
+                    Text("Gain ${"%.1f".format(inputGain)}×", modifier = Modifier.padding(top = 12.dp), fontSize = 11.sp)
+                    Slider(value = inputGain, onValueChange = { inputGain = it; capture?.setGain(it) }, valueRange = 0.25f..64f, modifier = Modifier.weight(1f))
+                }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!compactLandscape) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Input gain ${"%.1f".format(inputGain)}×", modifier = Modifier.padding(top = 10.dp), fontSize = 12.sp)
                 Slider(value = inputGain, onValueChange = { inputGain = it; capture?.setGain(it) }, valueRange = 0.25f..64f, modifier = Modifier.weight(1f))
             }
-            Text("Input ${(if (liveRms > 0f) 20.0 * ln(liveRms.toDouble()) / ln(10.0) else -96.0).roundToInt()} dBFS", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SpectrumGraph(spectrum, Modifier.fillMaxWidth().height(74.dp))
+            if (!compactLandscape) Text("Input ${(if (liveRms > 0f) 20.0 * ln(liveRms.toDouble()) / ln(10.0) else -96.0).roundToInt()} dBFS", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SpectrumGraph(spectrum, Modifier.fillMaxWidth().height(if (compactLandscape) 24.dp else 74.dp))
             if (mode == GuitarInputMode.CHORD_GUESS) {
-                Text(confirmedChord?.name(naming) ?: if (pitches.isEmpty()) "Play a chord" else "Analyzing chord…", style = MaterialTheme.typography.titleMedium)
-                if (pitches.isNotEmpty()) Text("Notes: ${pitches.distinct().sorted().joinToString(" · ") { midiNoteName(it) }}", fontSize = 12.sp)
-                candidates.take(4).forEach { Text("${it.chord.name(naming)}  ·  ${it.support} frames", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (compactLandscape) {
+                    Text("${confirmedChord?.name(naming) ?: if (pitches.isEmpty()) "Play a chord" else "Analyzing…"}${if (pitches.isNotEmpty()) " · ${pitches.distinct().sorted().joinToString(" · ") { midiNoteName(it) }}" else ""}", fontSize = 12.sp, maxLines = 1)
+                } else {
+                    Text(confirmedChord?.name(naming) ?: if (pitches.isEmpty()) "Play a chord" else "Analyzing chord…", style = MaterialTheme.typography.titleMedium)
+                    if (pitches.isNotEmpty()) Text("Notes: ${pitches.distinct().sorted().joinToString(" · ") { midiNoteName(it) }}", fontSize = 12.sp)
+                    candidates.take(4).forEach { Text("${it.chord.name(naming)}  ·  ${it.support} frames", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
             } else {
                 Text(if (pitches.isEmpty()) "Play one note to add it to the tab" else "Detected: ${pitches.joinToString(" · ") { midiNoteName(it) }}", fontSize = 12.sp)
             }
