@@ -457,9 +457,12 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                             updateDocument(moved)
                             didMove
                         },
-                        onDelete = {
-                            updateDocument(deleteNoteAt(document, selectedEvent, selectedString))
-                            selectedEvent = selectedEvent.coerceAtMost(document.events.lastIndex)
+                        onDeleteNotes = { positions ->
+                            val updated = positions
+                                .sortedWith(compareByDescending<NotePosition> { it.eventIndex }.thenByDescending { it.stringIndex })
+                                .fold(document) { current, position -> deleteNoteAt(current, position.eventIndex, position.stringIndex) }
+                            updateDocument(updated)
+                            selectedEvent = -1
                             selectedString = -1
                         },
                         onGroupTransform = { request ->
@@ -691,7 +694,7 @@ private data class EditorPageActions(
     val onAddRepeatEnd: (Int) -> Unit,
     val onAdjustRepeatCount: (Int, Int) -> Unit,
     val onMoveBar: (Int, Int) -> Boolean,
-    val onDelete: () -> Unit,
+    val onDeleteNotes: (Set<NotePosition>) -> Unit,
     val onGroupTransform: (GroupFretRequest) -> GroupFretResult,
 )
 
@@ -700,6 +703,7 @@ private fun PhoneCollapsibleControlSection(
     title: String,
     summary: String,
     preferenceKey: String,
+    trailingContent: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     var expanded by remember(preferenceKey) {
@@ -729,6 +733,7 @@ private fun PhoneCollapsibleControlSection(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            trailingContent()
         }
         if (expanded) Box(Modifier.fillMaxWidth().padding(start = 4.dp)) { content() }
     }
@@ -774,7 +779,7 @@ private fun EditorPage(
     val onAddRepeatEnd = actions.onAddRepeatEnd
     val onAdjustRepeatCount = actions.onAdjustRepeatCount
     val onMoveBar = actions.onMoveBar
-    val onDelete = actions.onDelete
+    val onDeleteNotes = actions.onDeleteNotes
     val onGroupTransform = actions.onGroupTransform
     val textMeasurer = rememberTextMeasurer()
     val tabStringGap = if (phoneLayout) 20.dp else 32.dp
@@ -790,6 +795,25 @@ private fun EditorPage(
     var selectedNotes by remember { mutableStateOf(emptySet<NotePosition>()) }
     var selectedRestEvent by remember { mutableIntStateOf(-1) }
     var selectedBarEvent by remember { mutableIntStateOf(-1) }
+    val selectedNotePositions = selectedNotes.filter { position ->
+        document.events.getOrNull(position.eventIndex)?.frets?.getOrNull(position.stringIndex) != null
+    }.toSet()
+    val notePositionsToDelete = selectedNotePositions.ifEmpty {
+        if (selectedEvent >= 0 && selectedString >= 0 && document.events.getOrNull(selectedEvent)?.frets?.getOrNull(selectedString) != null) {
+            setOf(NotePosition(selectedEvent, selectedString))
+        } else {
+            emptySet()
+        }
+    }
+    val deleteSelectedNotes: () -> Unit = {
+        if (notePositionsToDelete.isNotEmpty()) {
+            onDeleteNotes(notePositionsToDelete)
+            selectedNotes = emptySet()
+            selectedRestEvent = -1
+            selectedBarEvent = -1
+            onSelect(-1, -1)
+        }
+    }
     LaunchedEffect(historyResetRequestId) {
         selectedNotes = emptySet()
         selectedRestEvent = -1
@@ -973,7 +997,11 @@ private fun EditorPage(
                                 }
                             }
                         }
-                        if (movable) OutlinedButton(onClick = onDelete) { Text("Delete selected") }
+                        if (notePositionsToDelete.isNotEmpty()) {
+                            OutlinedButton(onClick = deleteSelectedNotes) {
+                                Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete ${notePositionsToDelete.size} notes")
+                            }
+                        }
                         if (selectedBarEvent >= 0) OutlinedButton(onClick = {
                             onRemoveBar(selectedBarEvent)
                             selectedBarEvent = -1
@@ -1081,8 +1109,32 @@ private fun EditorPage(
             )
             PhoneCollapsibleControlSection(
                 title = "Note entry",
-                summary = "${if (addNoteMode) "On" else "Off"} · Fret $entryFret · ${legacyLengthLabel(selectedLengthCode)}",
+                summary = "${if (addNoteMode) "On" else "Off"} · Fret $entryFret · ${legacyLengthLabel(selectedLengthCode)}" +
+                    notePositionsToDelete.takeIf { it.isNotEmpty() }?.let { " · ${it.size} selected" }.orEmpty(),
                 preferenceKey = "phoneTabNoteControlsExpanded",
+                trailingContent = {
+                    TextButton(
+                        onClick = deleteSelectedNotes,
+                        enabled = notePositionsToDelete.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.semantics {
+                            contentDescription = when (notePositionsToDelete.size) {
+                                0 -> "Delete selected notes, no note selected"
+                                1 -> "Delete selected note"
+                                else -> "Delete ${notePositionsToDelete.size} selected notes"
+                            }
+                        }
+                    ) {
+                        Text(
+                            when (notePositionsToDelete.size) {
+                                0 -> "Delete"
+                                1 -> "Delete note"
+                                else -> "Delete ${notePositionsToDelete.size}"
+                            },
+                            fontSize = 11.sp
+                        )
+                    }
+                },
             ) {
                 FlowRow(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
