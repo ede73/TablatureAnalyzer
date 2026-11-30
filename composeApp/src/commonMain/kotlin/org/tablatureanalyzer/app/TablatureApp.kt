@@ -694,7 +694,7 @@ private fun EditorPage(
     val onDelete = actions.onDelete
     val onGroupTransform = actions.onGroupTransform
     val textMeasurer = rememberTextMeasurer()
-    val tabStringGap = if (phoneLandscape) 20.dp else 32.dp
+    val tabStringGap = if (phoneLayout) 20.dp else 32.dp
     val tabSystemMinHeight = if (phoneLayout) 152.dp else 206.dp
     var dragTargetString by remember { mutableIntStateOf(-1) }
     var dragTargetFret by remember { mutableIntStateOf(-1) }
