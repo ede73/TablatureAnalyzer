@@ -1,6 +1,9 @@
 package org.tablatureanalyzer.app
 
+
 import android.content.Context
+
+internal actual val IsAndroidPlatform: Boolean = true
 
 actual object PlatformPreferences {
     private var appContext: Context? = null

@@ -1,6 +1,9 @@
 package org.tablatureanalyzer.app
 
+
 import androidx.compose.runtime.Composable
+
+internal expect val IsAndroidPlatform: Boolean
 
 @Composable
 expect fun PlatformOpenTabButton(onBytes: (ByteArray) -> Unit)

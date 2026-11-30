@@ -1545,6 +1545,26 @@ private fun EditorPage(
         if (!phoneLayout) editorActions()
     }
     }
+    if (phoneLandscape && showLandscapeControls) {
+        AlertDialog(
+            onDismissRequest = { showLandscapeControls = false },
+            title = {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Controls", Modifier.weight(1f))
+                    TextButton(onClick = { showLandscapeControls = false }) { Text("Done") }
+                }
+            },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
+                    globalControls()
+                    editorActions()
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
 }
 
 @Composable
@@ -1598,25 +1618,6 @@ private fun RepeatCountDragControl(repeatCount: Int, onAdjust: (Int) -> Unit) {
             Text("↔", color = green, fontSize = 15.sp)
             Text("×$repeatCount", color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
-    }
-    if (phoneLandscape && showLandscapeControls) {
-        AlertDialog(
-            onDismissRequest = { showLandscapeControls = false },
-            title = {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Controls", Modifier.weight(1f))
-                    TextButton(onClick = { showLandscapeControls = false }) { Text("Done") }
-                }
-            },
-            text = {
-                Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
-                    globalControls()
-                    editorActions()
-                }
-            },
-            confirmButton = {}
-        )
     }
 }
 
