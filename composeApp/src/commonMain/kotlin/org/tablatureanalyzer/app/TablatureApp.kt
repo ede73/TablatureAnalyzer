@@ -324,7 +324,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open controls" }) {
                         Text("☰", color = green, fontSize = 20.sp)
                     }
-                } else {
+                } else if (!phoneLayout) {
                     NamingSelector("Default", defaultNaming, allowDefault = false) { defaultNaming = it ?: ChordNamingSystem.US }
                 }
             }
@@ -475,7 +475,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     ),
                 )
             } else if (page == 1) {
-                ScalePage(document.tuning, chordDatabase, chordDatabaseLoaded, defaultNaming, appStringGap.takeIf { IsAndroidPlatform })
+                ScalePage(document.tuning, chordDatabase, chordDatabaseLoaded, defaultNaming, appStringGap.takeIf { IsAndroidPlatform }, compactLayout = phoneLayout)
             } else {
                 ChordPage(document.tuning, chordDatabase, chordDatabaseLoaded, chordNaming, chordNamingOverride, { chordNamingOverride = it }, phoneLandscape || tabletLandscape, appStringGap.takeIf { IsAndroidPlatform })
             }
@@ -2206,7 +2206,14 @@ private fun VoicingCard(voicing: ChordVoicing, onClick: (() -> Unit)? = null, na
 }
 
 @Composable
-private fun ScalePage(tuning: List<Int>, database: ChordDatabase, databaseLoaded: Boolean, naming: ChordNamingSystem, tablatureStringGap: Dp? = null) {
+private fun ScalePage(
+    tuning: List<Int>,
+    database: ChordDatabase,
+    databaseLoaded: Boolean,
+    naming: ChordNamingSystem,
+    tablatureStringGap: Dp? = null,
+    compactLayout: Boolean = false,
+) {
     val textMeasurer = rememberTextMeasurer()
     var key by remember { mutableIntStateOf(0) }
     var scaleIndex by remember { mutableIntStateOf(0) }
@@ -2241,17 +2248,36 @@ private fun ScalePage(tuning: List<Int>, database: ChordDatabase, databaseLoaded
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 var keyExpanded by remember { mutableStateOf(false) }
                 var scaleExpanded by remember { mutableStateOf(false) }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("SCALE EXPLORER", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1)
-                    Text("Find the shape across your fretboard", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Spacer(Modifier.weight(1f))
-                    Box {
-                        OutlinedButton(onClick = { keyExpanded = true }) { Text("${noteName(key, naming)}  ▾") }
-                        DropdownMenu(keyExpanded, { keyExpanded = false }) { noteNames.indices.forEach { i -> DropdownMenuItem(text = { Text(noteName(i, naming)) }, onClick = { key = i; keyExpanded = false }) } }
+                if (compactLayout) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("SCALE EXPLORER", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1)
+                            Text("Find the shape", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f)) {
+                                OutlinedButton(onClick = { keyExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text("Key: ${noteName(key, naming)}  ▾", maxLines = 1) }
+                                DropdownMenu(keyExpanded, { keyExpanded = false }) { noteNames.indices.forEach { i -> DropdownMenuItem(text = { Text(noteName(i, naming)) }, onClick = { key = i; keyExpanded = false }) } }
+                            }
+                            Box(Modifier.weight(1f)) {
+                                OutlinedButton(onClick = { scaleExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text("${scale.name}  ▾", maxLines = 1) }
+                                DropdownMenu(scaleExpanded, { scaleExpanded = false }) { scales.forEachIndexed { i, sc -> DropdownMenuItem(text = { Text(sc.name) }, onClick = { scaleIndex = i; scaleExpanded = false }) } }
+                            }
+                        }
                     }
-                    Box {
-                        OutlinedButton(onClick = { scaleExpanded = true }) { Text("${scale.name}  ▾") }
-                        DropdownMenu(scaleExpanded, { scaleExpanded = false }) { scales.forEachIndexed { i, sc -> DropdownMenuItem(text = { Text(sc.name) }, onClick = { scaleIndex = i; scaleExpanded = false }) } }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("SCALE EXPLORER", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1)
+                        Text("Find the shape across your fretboard", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Spacer(Modifier.weight(1f))
+                        Box {
+                            OutlinedButton(onClick = { keyExpanded = true }) { Text("${noteName(key, naming)}  ▾") }
+                            DropdownMenu(keyExpanded, { keyExpanded = false }) { noteNames.indices.forEach { i -> DropdownMenuItem(text = { Text(noteName(i, naming)) }, onClick = { key = i; keyExpanded = false }) } }
+                        }
+                        Box {
+                            OutlinedButton(onClick = { scaleExpanded = true }) { Text("${scale.name}  ▾") }
+                            DropdownMenu(scaleExpanded, { scaleExpanded = false }) { scales.forEachIndexed { i, sc -> DropdownMenuItem(text = { Text(sc.name) }, onClick = { scaleIndex = i; scaleExpanded = false }) } }
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -2306,17 +2332,24 @@ private fun ScalePage(tuning: List<Int>, database: ChordDatabase, databaseLoaded
         Spacer(Modifier.height(12.dp))
         Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).background(surfaceRaised, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                val scaleNotesContent: @Composable () -> Unit = {
+                    Column(Modifier.fillMaxWidth().background(surfaceRaised, RoundedCornerShape(12.dp)).padding(12.dp)) {
                         Text("SCALE NOTES", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                         Text("${noteName(key, naming)} ${scale.name}: " + scale.steps.joinToString(" · ") { noteName((key + it) % 12, naming) }, fontSize = 13.sp, color = ink)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(2.5f)) {
+                }
+                val scaleChordContent: @Composable () -> Unit = {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("CHORDS IN THIS SCALE", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                         Text("Select a chord to see playable shapes", fontSize = 14.sp, color = ink, fontWeight = FontWeight.SemiBold)
                         if (scaleChords.isEmpty()) {
                             Text("No common triads found for this scale.", fontSize = 13.sp, color = muted)
+                        } else if (compactLayout) {
+                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                scaleChords.forEach { chord ->
+                                    FilterChip(selected = selectedScaleChord == chord, onClick = { selectedScaleChord = chord }, label = { Text(chord.name(naming)) })
+                                }
+                            }
                         } else {
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 scaleChords.forEach { chord ->
@@ -2324,6 +2357,18 @@ private fun ScalePage(tuning: List<Int>, database: ChordDatabase, databaseLoaded
                                 }
                             }
                         }
+                    }
+                }
+                if (compactLayout) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        scaleNotesContent()
+                        scaleChordContent()
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { scaleNotesContent() }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(2.5f)) { scaleChordContent() }
                     }
                 }
                 selectedScaleChord?.let { chord ->
