@@ -47,21 +47,24 @@ actual fun GuitarInputPanel(
     tuning: List<Int>,
     naming: ChordNamingSystem,
     compactLandscape: Boolean,
+    compactPortrait: Boolean,
     onDetectedPitches: (List<Int>, ChordSymbol?) -> Unit
 ) {
     var panelExpanded by remember(mode) {
         mutableStateOf(PlatformPreferences.get("guitarInputPanelExpanded_${mode.name}")?.toBooleanStrictOrNull() ?: true)
     }
-    IconButton(
-        onClick = {
-            panelExpanded = !panelExpanded
-            PlatformPreferences.put("guitarInputPanelExpanded_${mode.name}", panelExpanded.toString())
-        },
-        modifier = Modifier.size(32.dp).semantics {
-            contentDescription = if (panelExpanded) "Collapse guitar input" else "Expand guitar input"
+    if (!compactPortrait || !panelExpanded) {
+        IconButton(
+            onClick = {
+                panelExpanded = !panelExpanded
+                PlatformPreferences.put("guitarInputPanelExpanded_${mode.name}", panelExpanded.toString())
+            },
+            modifier = Modifier.size(if (compactPortrait) 24.dp else 32.dp).semantics {
+                contentDescription = if (panelExpanded) "Collapse guitar input" else "Expand guitar input"
+            }
+        ) {
+            Text(if (panelExpanded) "⌃" else "⌄", fontSize = 18.sp)
         }
-    ) {
-        Text(if (panelExpanded) "⌃" else "⌄", fontSize = 18.sp)
     }
     if (panelExpanded) {
     val context = LocalContext.current
@@ -164,7 +167,10 @@ actual fun GuitarInputPanel(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(12.dp)
     ) {
-        Column(Modifier.fillMaxWidth().padding(if (compactLandscape) 8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 8.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(if (compactLandscape || compactPortrait) 8.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactLandscape || compactPortrait) 4.dp else 8.dp)
+        ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (listening) {
                     OutlinedButton(onClick = ::stopCapture) { Text("■ Stop") }
@@ -172,6 +178,16 @@ actual fun GuitarInputPanel(
                     Button(onClick = ::startCapture) { Text(if (permissionGranted) "🎙 Listen" else "Allow microphone") }
                 }
                 Text(status, modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                if (compactPortrait) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = {
+                            panelExpanded = false
+                            PlatformPreferences.put("guitarInputPanelExpanded_${mode.name}", "false")
+                        },
+                        modifier = Modifier.size(24.dp).semantics { contentDescription = "Collapse guitar input" }
+                    ) { Text("⌃", fontSize = 16.sp) }
+                }
                 if (compactLandscape) {
                     Text("Gain ${"%.1f".format(inputGain)}×", modifier = Modifier.padding(top = 12.dp), fontSize = 11.sp)
                     Slider(value = inputGain, onValueChange = { inputGain = it; capture?.setGain(it) }, valueRange = 0.25f..64f, modifier = Modifier.weight(1f))
@@ -182,7 +198,13 @@ actual fun GuitarInputPanel(
                 Slider(value = inputGain, onValueChange = { inputGain = it; capture?.setGain(it) }, valueRange = 0.25f..64f, modifier = Modifier.weight(1f))
             }
             if (!compactLandscape) Text("Input ${(if (liveRms > 0f) 20.0 * ln(liveRms.toDouble()) / ln(10.0) else -96.0).roundToInt()} dBFS", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SpectrumGraph(spectrum, Modifier.fillMaxWidth().height(if (compactLandscape) 24.dp else 74.dp))
+            val spectrumHeight = when {
+                compactLandscape -> 24.dp
+                compactPortrait && spectrum.isEmpty() -> 8.dp
+                compactPortrait -> 28.dp
+                else -> 74.dp
+            }
+            SpectrumGraph(spectrum, Modifier.fillMaxWidth().height(spectrumHeight))
             if (mode == GuitarInputMode.CHORD_GUESS) {
                 if (compactLandscape) {
                     Text("${confirmedChord?.name(naming) ?: if (pitches.isEmpty()) "Play a chord" else "Analyzing…"}${if (pitches.isNotEmpty()) " · ${pitches.distinct().sorted().joinToString(" · ") { midiNoteName(it) }}" else ""}", fontSize = 12.sp, maxLines = 1)

@@ -65,6 +65,7 @@ actual fun GuitarInputPanel(
     tuning: List<Int>,
     naming: ChordNamingSystem,
     compactLandscape: Boolean,
+    @Suppress("UNUSED_PARAMETER") compactPortrait: Boolean,
     onDetectedPitches: (List<Int>, ChordSymbol?) -> Unit
 ) {
     var devices by remember { mutableStateOf(availableInputDevices()) }

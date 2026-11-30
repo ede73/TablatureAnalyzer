@@ -262,5 +262,6 @@ expect fun GuitarInputPanel(
     tuning: List<Int>,
     naming: ChordNamingSystem,
     compactLandscape: Boolean = false,
+    compactPortrait: Boolean = false,
     onDetectedPitches: (List<Int>, ChordSymbol?) -> Unit
 )

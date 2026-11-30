@@ -477,7 +477,17 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
             } else if (page == 1) {
                 ScalePage(document.tuning, chordDatabase, chordDatabaseLoaded, defaultNaming, appStringGap.takeIf { IsAndroidPlatform }, compactLayout = phoneLayout)
             } else {
-                ChordPage(document.tuning, chordDatabase, chordDatabaseLoaded, chordNaming, chordNamingOverride, { chordNamingOverride = it }, phoneLandscape || tabletLandscape, appStringGap.takeIf { IsAndroidPlatform })
+                ChordPage(
+                    tuning = document.tuning,
+                    database = chordDatabase,
+                    databaseLoaded = chordDatabaseLoaded,
+                    naming = chordNaming,
+                    namingOverride = chordNamingOverride,
+                    onNamingOverride = { chordNamingOverride = it },
+                    compactLandscape = phoneLandscape || tabletLandscape,
+                    tablatureStringGap = appStringGap.takeIf { IsAndroidPlatform },
+                    compactPortrait = phoneLayout && !phoneLandscape,
+                )
             }
         }
         }
@@ -1901,7 +1911,17 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRestGlyph(code:
 }
 
 @Composable
-private fun ChordPage(tuning: List<Int>, database: ChordDatabase, databaseLoaded: Boolean, naming: ChordNamingSystem, namingOverride: ChordNamingSystem?, onNamingOverride: (ChordNamingSystem?) -> Unit, compactLandscape: Boolean = false, tablatureStringGap: Dp? = null) {
+private fun ChordPage(
+    tuning: List<Int>,
+    database: ChordDatabase,
+    databaseLoaded: Boolean,
+    naming: ChordNamingSystem,
+    namingOverride: ChordNamingSystem?,
+    onNamingOverride: (ChordNamingSystem?) -> Unit,
+    compactLandscape: Boolean = false,
+    tablatureStringGap: Dp? = null,
+    compactPortrait: Boolean = false,
+) {
     var selectedFrets by remember(tuning) { mutableStateOf(List<Int?>(tuning.size) { null }) }
     var micPitchGuesses by remember(tuning) { mutableStateOf(emptyList<Int>()) }
     val selectedPitchClasses = remember(tuning, selectedFrets) {
@@ -1951,12 +1971,12 @@ private fun ChordPage(tuning: List<Int>, database: ChordDatabase, databaseLoaded
                 }
             }
         } else {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                GuitarInputPanel(GuitarInputMode.CHORD_GUESS, tuning, naming) { pitches, rankedGuess ->
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(if (compactPortrait) 6.dp else 12.dp)) {
+                GuitarInputPanel(GuitarInputMode.CHORD_GUESS, tuning, naming, compactPortrait = compactPortrait) { pitches, rankedGuess ->
                     micPitchGuesses = pitches
                     rankedGuess?.let { chordQuery = it.name(naming) }
                 }
-                ChordBuilderCard(tuning, selectedFrets, selectedPitchClasses, detectedChord, chordQuery, { chordQuery = it }, naming, namingOverride, onNamingOverride, micPitchGuesses, tablatureStringGap = tablatureStringGap,
+                ChordBuilderCard(tuning, selectedFrets, selectedPitchClasses, detectedChord, chordQuery, { chordQuery = it }, naming, namingOverride, onNamingOverride, micPitchGuesses, tablatureStringGap = tablatureStringGap, compactPortrait = compactPortrait,
                     onFretsChanged = changeBuilderFrets,
                     possibilities = detectedPossibilities,
                     onChoosePossibility = { chordQuery = it.name(naming) },
@@ -2012,6 +2032,7 @@ private fun ChordBuilderCard(
     micPitchGuesses: List<Int>,
     compactLandscape: Boolean = false,
     tablatureStringGap: Dp? = null,
+    compactPortrait: Boolean = false,
     showChordInput: Boolean = true,
     onFretsChanged: (List<Int?>) -> Unit,
     possibilities: List<ChordSymbol>,
@@ -2024,7 +2045,7 @@ private fun ChordBuilderCard(
     val chartLabelWidth = 64.dp
     val fretCellWidth = 58.dp
     Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(if (compactLandscape) 8.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 2.dp else 0.dp)) {
+        Column(Modifier.fillMaxWidth().padding(if (compactLandscape) 8.dp else if (compactPortrait) 12.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 2.dp else 0.dp)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
               val compactHeader = compactLandscape || maxWidth < 600.dp
               if (compactHeader) {
@@ -2063,7 +2084,7 @@ private fun ChordBuilderCard(
                 color = if (micPitchGuesses.isEmpty()) muted else Color(0xFFE6A34C),
                 maxLines = if (compactLandscape) 1 else Int.MAX_VALUE
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(if (compactPortrait) 2.dp else 4.dp))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val responsivePhoneChart = maxWidth < 600.dp
                 val labelWidthDp = if (responsivePhoneChart) 42.dp else chartLabelWidth
@@ -2119,7 +2140,7 @@ private fun ChordBuilderCard(
                 }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(if (compactPortrait) 4.dp else 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(chord?.name(naming) ?: if (pitchClasses.isEmpty()) "Choose notes above" else "No common chord match yet", color = if (chord != null) green else ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 if (pitchClasses.isNotEmpty()) Text(pitchClasses.sorted().joinToString(" · ") { noteName(it, naming) }, color = muted, fontSize = 12.sp)
