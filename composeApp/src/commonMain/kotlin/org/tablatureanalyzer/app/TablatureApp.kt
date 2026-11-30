@@ -49,6 +49,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -695,6 +696,45 @@ private data class EditorPageActions(
 )
 
 @Composable
+private fun PhoneCollapsibleControlSection(
+    title: String,
+    summary: String,
+    preferenceKey: String,
+    content: @Composable () -> Unit,
+) {
+    var expanded by remember(preferenceKey) {
+        mutableStateOf(PlatformPreferences.get(preferenceKey)?.toBooleanStrictOrNull() ?: false)
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = {
+                    expanded = !expanded
+                    PlatformPreferences.put(preferenceKey, expanded.toString())
+                },
+                modifier = Modifier.size(36.dp).semantics {
+                    contentDescription = if (expanded) "Collapse $title controls" else "Expand $title controls"
+                }
+            ) {
+                Text(if (expanded) "⌃" else "⌄", color = muted, fontSize = 14.sp)
+            }
+            Text(title, color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            if (!expanded) {
+                Text(
+                    summary,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp, end = 6.dp),
+                    color = muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (expanded) Box(Modifier.fillMaxWidth().padding(start = 4.dp)) { content() }
+    }
+}
+
+@Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun EditorPage(
     document: TabDocument,
@@ -1033,73 +1073,84 @@ private fun EditorPage(
     ) {
     Column(Modifier.fillMaxSize()) {
         if (phoneLayout && !phoneLandscape) {
-            phoneQuickActions()
-            FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically
+            PhoneCollapsibleControlSection(
+                title = "File",
+                summary = "New · Open · Paste · Save",
+                preferenceKey = "phoneTabFileControlsExpanded",
+                content = phoneQuickActions
+            )
+            PhoneCollapsibleControlSection(
+                title = "Note entry",
+                summary = "${if (addNoteMode) "On" else "Off"} · Fret $entryFret · ${legacyLengthLabel(selectedLengthCode)}",
+                preferenceKey = "phoneTabNoteControlsExpanded",
             ) {
-                Button(
-                    onClick = {
-                        addNoteMode = !addNoteMode
-                        if (addNoteMode) markerPlacement = null
-                    },
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                ) { Text(if (addNoteMode) "Add note: On" else "Add note") }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    OutlinedButton(
-                        onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) },
-                        enabled = entryFret > 0,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) { Text("−") }
-                    Text("Fret $entryFret", modifier = Modifier.padding(horizontal = 4.dp), color = ink, fontSize = 13.sp)
-                    OutlinedButton(
-                        onClick = { entryFret = (entryFret + 1).coerceAtMost(24) },
-                        enabled = entryFret < 24,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) { Text("+") }
-                }
-                Box {
-                    OutlinedButton(
-                        onClick = { showLengthMenu = true },
-                        modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        DurationGlyphIcon(selectedLengthCode, Modifier.size(22.dp, 20.dp))
-                        Text(" ▾", fontSize = 12.sp)
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            addNoteMode = !addNoteMode
+                            if (addNoteMode) markerPlacement = null
+                        },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) { Text(if (addNoteMode) "Add note: On" else "Add note") }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        OutlinedButton(
+                            onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) },
+                            enabled = entryFret > 0,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("−") }
+                        Text("Fret $entryFret", modifier = Modifier.padding(horizontal = 4.dp), color = ink, fontSize = 13.sp)
+                        OutlinedButton(
+                            onClick = { entryFret = (entryFret + 1).coerceAtMost(24) },
+                            enabled = entryFret < 24,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("+") }
                     }
-                    DropdownMenu(expanded = showLengthMenu, onDismissRequest = {
-                        showLengthMenu = false
-                        durationMenuTargets = emptySet()
-                    }) {
-                        (1..12).forEach { code ->
-                            DropdownMenuItem(
-                                text = {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp))
-                                        Text(legacyLengthLabel(code))
+                    Box {
+                        OutlinedButton(
+                            onClick = { showLengthMenu = true },
+                            modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            DurationGlyphIcon(selectedLengthCode, Modifier.size(22.dp, 20.dp))
+                            Text(" ▾", fontSize = 12.sp)
+                        }
+                        DropdownMenu(expanded = showLengthMenu, onDismissRequest = {
+                            showLengthMenu = false
+                            durationMenuTargets = emptySet()
+                        }) {
+                            (1..12).forEach { code ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp))
+                                            Text(legacyLengthLabel(code))
+                                        }
+                                    },
+                                    onClick = {
+                                        selectedLengthCode = code
+                                        if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
+                                        else if (selectedNotes.isNotEmpty()) onSetLength(selectedNotes, code)
+                                        else if (selectedEvent >= 0 && selectedString >= 0) onSetLength(setOf(NotePosition(selectedEvent, selectedString)), code)
+                                        durationMenuTargets = emptySet()
+                                        showLengthMenu = false
                                     }
-                                },
-                                onClick = {
-                                    selectedLengthCode = code
-                                    if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
-                                    else if (selectedNotes.isNotEmpty()) onSetLength(selectedNotes, code)
-                                    else if (selectedEvent >= 0 && selectedString >= 0) onSetLength(setOf(NotePosition(selectedEvent, selectedString)), code)
-                                    durationMenuTargets = emptySet()
-                                    showLengthMenu = false
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
+                Text(
+                    if (addNoteMode) "Tap a string line to add fret $entryFret. Change fret above before adding." else "Choose Add note, then tap a string line to enter a note.",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp),
+                    color = muted,
+                    fontSize = 11.sp
+                )
             }
-            Text(
-                if (addNoteMode) "Tap a string line to add fret $entryFret. Change fret above before adding." else "Choose Add note, then tap a string line to enter a note.",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp),
-                color = muted,
-                fontSize = 11.sp
-            )
         }
         Card(
             modifier = Modifier.weight(1f),
@@ -1108,7 +1159,19 @@ private fun EditorPage(
         ) {
             Column(Modifier.fillMaxSize()) {
                 if (phoneLayout) {
-                    PartSelector(document, onSelectPart, onAddPart, onSetPartProgram, compactLayout = true)
+                    if (phoneLayout && !phoneLandscape) {
+                        val programName = GeneralMidiPrograms.namesFor(document.activePart)
+                            .getOrElse(document.activePart.midiProgram) { "Unknown" }
+                        PhoneCollapsibleControlSection(
+                            title = "Instrument",
+                            summary = "${document.activePart.name} · $programName",
+                            preferenceKey = "phoneTabInstrumentControlsExpanded",
+                        ) {
+                            PartSelector(document, onSelectPart, onAddPart, onSetPartProgram, compactLayout = true)
+                        }
+                    } else {
+                        PartSelector(document, onSelectPart, onAddPart, onSetPartProgram, compactLayout = true)
+                    }
                 } else {
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
