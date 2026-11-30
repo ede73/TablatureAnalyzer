@@ -194,6 +194,13 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
             val phoneLandscape = IsAndroidPlatform && phoneLayout && maxWidth > maxHeight
             val tabletLandscape = IsAndroidPlatform && !phoneLayout && maxWidth > maxHeight
             val appStringGap = if (phoneLayout) 20.dp else 32.dp
+            fun requestNewTab() {
+                val hasContent = document.events.isNotEmpty() ||
+                    document.tempoChanges != listOf(TabTempoChange(0, 120)) ||
+                    document.timeSignatures != listOf(TabTimeSignatureChange(0, 4, 4))
+                if (hasContent) showNewTabConfirmation = true
+                else loadDocument(TabDocument(document.tuning, emptyList()))
+            }
             val editorHeader: @Composable () -> Unit = {
                 if (page == 0) {
                     Spacer(Modifier.height(6.dp))
@@ -203,13 +210,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(onClick = {
-                            val hasContent = document.events.isNotEmpty() ||
-                                document.tempoChanges != listOf(TabTempoChange(0, 120)) ||
-                                document.timeSignatures != listOf(TabTimeSignatureChange(0, 4, 4))
-                            if (hasContent) showNewTabConfirmation = true
-                            else loadDocument(TabDocument(document.tuning, emptyList()))
-                        }) { Text("New") }
+                        OutlinedButton(onClick = ::requestNewTab) { Text("New") }
                         PlatformOpenTabButton(onBytes = { bytes ->
                             runCatching { TabCodec.parse(bytes) }
                                 .onSuccess(::loadDocument)
@@ -256,6 +257,25 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                         selectedEvent = eventIndex
                         selectedString = event.frets.indexOfFirst { it != null }
                         playheadEventIndex = eventIndex
+                    }
+                }
+            }
+            val phoneQuickActions: @Composable () -> Unit = {
+                if (page == 0) {
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(onClick = ::requestNewTab, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) { Text("New") }
+                        PlatformOpenTabButton(onBytes = { bytes ->
+                            runCatching { TabCodec.parse(bytes) }
+                                .onSuccess(::loadDocument)
+                                .onFailure { openError = it.message ?: "Could not read this file." }
+                        })
+                        OutlinedButton(onClick = { showImport = true }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) { Text("Paste") }
+                        PlatformSaveProjectButton(TabCodec.encodeInternal(document))
                     }
                 }
             }
@@ -326,6 +346,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     phoneLandscape = phoneLandscape,
                     openControlsRequest = openTabControlsRequest,
                     globalControls = editorHeader,
+                    phoneQuickActions = phoneQuickActions,
                     actions = EditorPageActions(
                         onSelectPart = { partId ->
                             if (partId != document.activePart.id) {
@@ -538,12 +559,13 @@ private fun PartSelector(
     document: TabDocument,
     onSelect: (String) -> Unit,
     onAdd: (TabInstrumentPreset) -> Unit,
-    onSetProgram: (Int) -> Unit
+    onSetProgram: (Int) -> Unit,
+    compactLayout: Boolean = false
 ) {
     var partsExpanded by remember { mutableStateOf(false) }
     var addExpanded by remember { mutableStateOf(false) }
     var programMenuExpanded by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val selectorContent: @Composable () -> Unit = {
         if (document.parts.size > 1) {
             Box {
                 TextButton(onClick = { partsExpanded = true }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
@@ -592,6 +614,16 @@ private fun PartSelector(
                 }
             }
         }
+    }
+    if (compactLayout) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) { selectorContent() }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) { selectorContent() }
     }
 }
 
@@ -669,6 +701,7 @@ private fun EditorPage(
     phoneLandscape: Boolean,
     openControlsRequest: Int,
     globalControls: @Composable () -> Unit,
+    phoneQuickActions: @Composable () -> Unit,
     actions: EditorPageActions,
 ) {
     val onSelectPart = actions.onSelectPart
@@ -740,6 +773,7 @@ private fun EditorPage(
     var selectionRect by remember { mutableStateOf<Rect?>(null) }
     var markerPlacement by remember { mutableStateOf<MarkerPlacement?>(null) }
     var addNoteMode by remember { mutableStateOf(false) }
+    var entryFret by remember { mutableIntStateOf(0) }
     var selectedLengthCode by remember { mutableIntStateOf(5) }
     var showLengthMenu by remember { mutableStateOf(false) }
     var durationMenuTargets by remember { mutableStateOf(emptySet<NotePosition>()) }
@@ -988,19 +1022,90 @@ private fun EditorPage(
         }
     ) {
     Column(Modifier.fillMaxSize()) {
+        if (phoneLayout && !phoneLandscape) {
+            phoneQuickActions()
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = {
+                        addNoteMode = !addNoteMode
+                        if (addNoteMode) markerPlacement = null
+                    },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) { Text(if (addNoteMode) "Add note: On" else "Add note") }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    OutlinedButton(
+                        onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) },
+                        enabled = entryFret > 0,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) { Text("−") }
+                    Text("Fret $entryFret", modifier = Modifier.padding(horizontal = 4.dp), color = ink, fontSize = 13.sp)
+                    OutlinedButton(
+                        onClick = { entryFret = (entryFret + 1).coerceAtMost(24) },
+                        enabled = entryFret < 24,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) { Text("+") }
+                }
+                Box {
+                    OutlinedButton(
+                        onClick = { showLengthMenu = true },
+                        modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        DurationGlyphIcon(selectedLengthCode, Modifier.size(22.dp, 20.dp))
+                        Text(" ▾", fontSize = 12.sp)
+                    }
+                    DropdownMenu(expanded = showLengthMenu, onDismissRequest = {
+                        showLengthMenu = false
+                        durationMenuTargets = emptySet()
+                    }) {
+                        (1..12).forEach { code ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp))
+                                        Text(legacyLengthLabel(code))
+                                    }
+                                },
+                                onClick = {
+                                    selectedLengthCode = code
+                                    if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
+                                    else if (selectedNotes.isNotEmpty()) onSetLength(selectedNotes, code)
+                                    else if (selectedEvent >= 0 && selectedString >= 0) onSetLength(setOf(NotePosition(selectedEvent, selectedString)), code)
+                                    durationMenuTargets = emptySet()
+                                    showLengthMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                if (addNoteMode) "Tap a string line to add fret $entryFret. Change fret above before adding." else "Choose Add note, then tap a string line to enter a note.",
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp),
+                color = muted,
+                fontSize = 11.sp
+            )
+        }
         Card(
             modifier = Modifier.weight(1f),
             colors = CardDefaults.cardColors(containerColor = surface),
             shape = RoundedCornerShape(16.dp)
         ) {
             Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                        .padding(horizontal = if (document.events.isEmpty()) 10.dp else 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PartSelector(document, onSelectPart, onAddPart, onSetPartProgram)
-                    if (!phoneLayout) {
+                if (phoneLayout) {
+                    PartSelector(document, onSelectPart, onAddPart, onSetPartProgram, compactLayout = true)
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                            .padding(horizontal = if (document.events.isEmpty()) 10.dp else 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PartSelector(document, onSelectPart, onAddPart, onSetPartProgram)
                         NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
                         Text("Click empty position to set play start · select notes to loop · drag up/down: string · left/right: fret", fontSize = 12.sp, color = muted)
                     }
@@ -1015,7 +1120,7 @@ private fun EditorPage(
                     if (document.events.isEmpty()) {
                         Canvas(
                                 Modifier.fillMaxWidth().height(maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1))).background(paper, RoundedCornerShape(12.dp))
-                                    .pointerInput(addNoteMode, markerPlacement, selectedLengthCode, document.tuning) {
+                                    .pointerInput(addNoteMode, markerPlacement, selectedLengthCode, entryFret, document.tuning) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
                                             val string = ((down.position.y - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
@@ -1043,7 +1148,7 @@ private fun EditorPage(
                                                     markerPlacement = null
                                                 }
                                                 null -> if (addNoteMode) {
-                                                    onAdd(event, string, 0, selectedLengthCode)
+                                                    onAdd(event, string, entryFret, selectedLengthCode)
                                                     selectedBarEvent = -1
                                                 } else {
                                                     selectedBarEvent = -1
@@ -1111,7 +1216,7 @@ private fun EditorPage(
                                         true
                                     } else false
                                 }
-                                .pointerInput(document, columnsPerSystem, addNoteMode, markerPlacement, selectedLengthCode, selectedRestEvent) {
+                                .pointerInput(document, columnsPerSystem, addNoteMode, markerPlacement, selectedLengthCode, selectedRestEvent, entryFret) {
                                     awaitEachGesture {
                                         var downEvent = awaitPointerEvent()
                                         while (downEvent.changes.none { it.pressed }) downEvent = awaitPointerEvent()
@@ -1274,7 +1379,7 @@ private fun EditorPage(
                                         }
                                         if (pastSlop == null) {
                                             if (addNoteMode && !hasNote) {
-                                                onAdd(startEvent, startString, 0, selectedLengthCode)
+                                                onAdd(startEvent, startString, entryFret, selectedLengthCode)
                                                 selectedNotes = setOf(NotePosition(startEvent, startString))
                                                 selectedRestEvent = -1
                                                 selectedBarEvent = -1
