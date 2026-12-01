@@ -73,6 +73,10 @@ private val selection = Color(0xFF294A3F)
 private val error = Color(0xFFF29A90)
 private const val UNDO_HISTORY_LIMIT = 100
 private const val SEMITONES_PER_OCTAVE = 12
+private const val LAST_TAB_DOCUMENT_PREFERENCE = "lastTabDocument"
+
+private fun restoreLastTabDocument(): TabDocument? = PlatformPreferences.get(LAST_TAB_DOCUMENT_PREFERENCE)
+    ?.let { runCatching { TabCodec.parse(it) }.getOrNull() }
 
 private fun pitchClassOf(midiPitch: Int): Int = midiPitch.mod(SEMITONES_PER_OCTAVE)
 
@@ -81,7 +85,12 @@ private enum class MarkerPlacement { BAR, REPEAT_START, REPEAT_END }
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 fun TablatureApp(initialDocument: TabDocument? = null) {
-    var document by remember { mutableStateOf(initialDocument ?: TabDocument(listOf(64, 59, 55, 50, 45, 40), emptyList())) }
+    var document by remember {
+        mutableStateOf(initialDocument ?: restoreLastTabDocument() ?: TabDocument(listOf(64, 59, 55, 50, 45, 40), emptyList()))
+    }
+    LaunchedEffect(document) {
+        PlatformPreferences.put(LAST_TAB_DOCUMENT_PREFERENCE, TabCodec.encodeInternal(document))
+    }
     var selectedEvent by remember { mutableIntStateOf(-1) }
     var selectedString by remember { mutableIntStateOf(-1) }
     var playheadEventIndex by remember { mutableIntStateOf(0) }
@@ -752,7 +761,7 @@ private fun PhoneCollapsibleControlSection(
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 private fun EditorPage(
     document: TabDocument,
     selectedEvent: Int,
@@ -1118,8 +1127,25 @@ private fun EditorPage(
             }
         }
     ) {
-    Column(Modifier.fillMaxSize()) {
-        if (phoneLayout && !phoneLandscape) {
+    val tabControlsSheetState = rememberBottomSheetScaffoldState()
+    val phonePortraitControls: @Composable ColumnScope.() -> Unit = {
+        Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState())) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            IconButton(
+                onClick = {
+                    coroutineScope.launch {
+                        val sheet = tabControlsSheetState.bottomSheetState
+                        if (sheet.currentValue == SheetValue.PartiallyExpanded) sheet.expand() else sheet.partialExpand()
+                    }
+                },
+                modifier = Modifier.semantics { contentDescription = "Expand or collapse Tab controls" }
+            ) { Text("⌃", color = muted) }
+            phonePlaybackButton()
+        }
             PhoneCollapsibleControlSection(
                 title = "Note entry",
                 summary = "Add notes ${if (addNoteMode) "On" else "Off"} · Fret $entryFret · ${legacyLengthLabel(selectedLengthCode)}" +
@@ -1233,7 +1259,6 @@ private fun EditorPage(
                 title = "Playback",
                 summary = "${document.tempoChanges.firstOrNull { it.eventIndex == 0 }?.beatsPerMinute ?: 120} BPM · ${if (selectedPlaybackRange != null) "passage loop" else "full tab"}",
                 preferenceKey = "phoneTabPlaybackControlsExpanded",
-                trailingContent = phonePlaybackButton,
                 content = phonePlaybackOptions
             )
             PhoneCollapsibleControlSection(
@@ -1243,6 +1268,8 @@ private fun EditorPage(
                 content = phoneRecordingControls
             )
         }
+    }
+    val tabScreenContent: @Composable ColumnScope.() -> Unit = {
         Card(
             modifier = Modifier.weight(1f),
             colors = CardDefaults.cardColors(containerColor = surface),
@@ -1256,7 +1283,8 @@ private fun EditorPage(
                         PhoneCollapsibleControlSection(
                             title = "Instrument",
                             summary = "${document.activePart.name} · $programName",
-                            preferenceKey = "phoneTabInstrumentControlsExpanded",
+                            preferenceKey = "phoneTabInstrumentControlsExpandedV2",
+                            initiallyExpanded = false,
                         ) {
                             PartSelector(document, onSelectPart, onAddPart, onSetPartProgram, compactLayout = true)
                         }
@@ -1380,7 +1408,7 @@ private fun EditorPage(
                                         true
                                     } else false
                                 }
-                                .pointerInput(document, columnsPerSystem, addNoteMode, markerPlacement, selectedLengthCode, selectedRestEvent, entryFret) {
+                                .pointerInput(document, columnsPerSystem, addNoteMode, markerPlacement, selectedLengthCode, selectedRestEvent, entryFret, phoneLayout) {
                                     awaitEachGesture {
                                         var downEvent = awaitPointerEvent()
                                         while (downEvent.changes.none { it.pressed }) downEvent = awaitPointerEvent()
@@ -1519,10 +1547,14 @@ private fun EditorPage(
                                         heldNote = NotePosition(startEvent, startString).takeIf { hasNote }
                                         var draggingNote = false
                                         var selectingRectangle = false
+                                        var scrollingStaff = false
                                         var rectangleEnd = down.position
                                         var noteDragDelta = Offset.Zero
                                         val pastSlop = awaitTouchSlopOrCancellation(down.id) { change, _ ->
-                                            if (hasNote) {
+                                            val delta = change.position - down.position
+                                            if (phoneLayout && !hasNote && kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) {
+                                                scrollingStaff = true
+                                            } else if (hasNote) {
                                                 draggingNote = true
                                                 onSelect(startEvent, startString)
                                                 // The first movement that crosses touch slop may also be the
@@ -1542,15 +1574,17 @@ private fun EditorPage(
                                                     dragTargetString in document.tuning.indices -> originalFret + document.tuning[startString] - document.tuning[dragTargetString]
                                                     else -> -1
                                                 }
+                                                change.consume()
                                             } else {
                                                 selectingRectangle = true
                                                 selectionRect = Rect(
                                                     minOf(down.position.x, change.position.x), minOf(down.position.y, change.position.y),
                                                     maxOf(down.position.x, change.position.x), maxOf(down.position.y, change.position.y)
                                                 )
+                                                change.consume()
                                             }
-                                            change.consume()
                                         }
+                                        if (scrollingStaff) return@awaitEachGesture
                                         if (pastSlop == null) {
                                             if (addNoteMode && !hasNote) {
                                                 onAdd(startEvent, startString, entryFret, selectedLengthCode, insertAtNewEvent)
@@ -1880,6 +1914,30 @@ private fun EditorPage(
             )
         }
         if (!phoneLayout) editorActions()
+    }
+    if (phoneLayout && !phoneLandscape) {
+        BottomSheetScaffold(
+            scaffoldState = tabControlsSheetState,
+            sheetPeekHeight = 88.dp,
+            sheetContainerColor = surface,
+            sheetContentColor = ink,
+            sheetDragHandle = {
+                Column(
+                    Modifier.fillMaxWidth().clickable {
+                        coroutineScope.launch {
+                            val sheet = tabControlsSheetState.bottomSheetState
+                            if (sheet.currentValue == SheetValue.PartiallyExpanded) sheet.expand() else sheet.partialExpand()
+                        }
+                    }.semantics { contentDescription = "Pull up to open Tab controls" },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) { BottomSheetDefaults.DragHandle() }
+            },
+            sheetContent = phonePortraitControls
+        ) { innerPadding ->
+            Column(Modifier.fillMaxSize().padding(innerPadding), content = tabScreenContent)
+        }
+    } else {
+        Column(Modifier.fillMaxSize(), content = tabScreenContent)
     }
     }
     if (phoneLandscape && showLandscapeControls) {
