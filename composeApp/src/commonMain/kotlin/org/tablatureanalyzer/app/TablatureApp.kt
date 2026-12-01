@@ -1170,8 +1170,15 @@ private fun EditorPage(
                             }) { Text("Clear selection") }
                         }
                     }
+        if (!compactMobileControls) Spacer(Modifier.height(10.dp))
         Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(12.dp)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                Modifier.fillMaxWidth().padding(
+                    horizontal = if (compactMobileControls) 10.dp else 8.dp,
+                    vertical = if (compactMobileControls) 8.dp else 2.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 if (compactMobileControls) {
                     Text("Selection & transpose", color = green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1217,36 +1224,34 @@ private fun EditorPage(
                     }
                 }
                 if (!compactMobileControls && showFretTools) {
-                    Text("Fret range & transpose", color = green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    Text("Fret range", fontSize = 12.sp, color = ink)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Fret range", fontSize = 13.sp, color = ink, fontWeight = FontWeight.Medium)
                         OutlinedTextField(minimumFret, { value ->
                             minimumFret = value.filter(Char::isDigit).take(2)
                             applyFretLimitEdit(GroupFretOperation.RAISE_MINIMUM, minimumFret)
-                        }, Modifier.width(76.dp), label = { Text("Min") }, singleLine = true)
+                        }, Modifier.width(84.dp), label = { Text("Min") }, singleLine = true)
                         Text("to", color = muted)
                         OutlinedTextField(maximumFret, { value ->
                             maximumFret = value.filter(Char::isDigit).take(2)
                             applyFretLimitEdit(GroupFretOperation.LOWER_MAXIMUM, maximumFret)
-                        }, Modifier.width(76.dp), label = { Text("Max") }, singleLine = true)
-                    }
-                    Text("Transpose song", fontSize = 12.sp, color = ink)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        }, Modifier.width(84.dp), label = { Text("Max") }, singleLine = true)
+                        Text("Transpose song", fontSize = 13.sp, color = ink, fontWeight = FontWeight.Medium)
                         OutlinedTextField(transposeSemitones, { raw ->
                             transposeSemitones = raw.filterIndexed { index, char -> char.isDigit() || index == 0 && char == '-' }.take(3)
                         }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true)
                         Button(
                             enabled = transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
                             onClick = {
-                            val result = onGroupTransform(GroupFretRequest(
-                                GroupFretOperation.TRANSPOSE,
-                                minimumFret.toIntOrNull() ?: -1,
-                                maximumFret.toIntOrNull() ?: -1,
-                                transposeSemitones.toIntOrNull() ?: 999,
-                                selectedNotes = document.events.flatMapIndexed { eventIndex, event ->
+                                val allNotes = document.events.flatMapIndexed { eventIndex, event ->
                                     event.frets.mapIndexedNotNull { stringIndex, fret -> if (fret == null) null else NotePosition(eventIndex, stringIndex) }
                                 }.toSet()
-                            ))
+                                val result = onGroupTransform(GroupFretRequest(
+                                    GroupFretOperation.TRANSPOSE,
+                                    minimumFret.toIntOrNull() ?: -1,
+                                    maximumFret.toIntOrNull() ?: -1,
+                                    transposeSemitones.toIntOrNull() ?: 999,
+                                    selectedNotes = allNotes
+                                ))
                                 groupTransformMessage = result.message
                                 if (result.applied) selectedNotes = emptySet()
                             }
