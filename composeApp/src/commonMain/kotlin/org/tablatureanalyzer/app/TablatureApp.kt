@@ -914,11 +914,13 @@ private fun EditorPage(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioOption("Allow adding notes", addNoteMode, onClick = {
-                                addNoteMode = !addNoteMode
-                                if (addNoteMode) markerPlacement = null
-                            })
+                        if (!phoneLayout) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioOption("Allow adding notes", addNoteMode, onClick = {
+                                    addNoteMode = !addNoteMode
+                                    if (addNoteMode) markerPlacement = null
+                                })
+                            }
                         }
                         OutlinedButton(onClick = {
                             markerPlacement = if (markerPlacement == MarkerPlacement.BAR) null else MarkerPlacement.BAR
@@ -967,47 +969,50 @@ private fun EditorPage(
                                 }
                             }
                         }
-                        Box {
-                            OutlinedButton(
-                                onClick = { showLengthMenu = true },
-                                modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" }
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    DurationGlyphIcon(selectedLengthCode, Modifier.size(24.dp, 22.dp))
-                                    Text("▾")
+                        if (!phoneLayout) {
+                            Box {
+                                OutlinedButton(
+                                    onClick = { showLengthMenu = true },
+                                    modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" }
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        DurationGlyphIcon(selectedLengthCode, Modifier.size(24.dp, 22.dp))
+                                        Text("▾")
+                                    }
                                 }
-                            }
-                            DropdownMenu(expanded = showLengthMenu, onDismissRequest = {
-                                showLengthMenu = false
-                                durationMenuTargets = emptySet()
-                            }) {
-                                (1..12).forEach { code ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                Modifier.fillMaxWidth().semantics { contentDescription = legacyLengthLabel(code) },
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp))
-                                                when (code) {
-                                                    1 -> Text("1", color = muted, fontSize = 12.sp)
-                                                    3 -> Text("2", color = muted, fontSize = 12.sp)
-                                                    5 -> Text("4", color = muted, fontSize = 12.sp)
-                                                    7 -> Text("8", color = muted, fontSize = 12.sp)
+                                DropdownMenu(expanded = showLengthMenu, onDismissRequest = {
+                                    showLengthMenu = false
+                                    durationMenuTargets = emptySet()
+                                }) {
+                                    (1..12).forEach { code ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    Modifier.fillMaxWidth().semantics { contentDescription = legacyLengthLabel(code) },
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp))
+                                                    when (code) {
+                                                        1 -> Text("1", color = muted, fontSize = 12.sp)
+                                                        3 -> Text("2", color = muted, fontSize = 12.sp)
+                                                        5 -> Text("4", color = muted, fontSize = 12.sp)
+                                                        7 -> Text("8", color = muted, fontSize = 12.sp)
+                                                    }
                                                 }
+                                            },
+                                            onClick = {
+                                                selectedLengthCode = code
+                                                val targets = durationMenuTargets.ifEmpty { selectedNotes.ifEmpty {
+                                                    if (movable) setOf(NotePosition(selectedEvent, selectedString)) else emptySet()
+                                                } }
+                                                if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
+                                                else if (targets.isNotEmpty()) onSetLength(targets, code)
+                                                durationMenuTargets = emptySet()
+                                                showLengthMenu = false
                                             }
-                                        },
-                                        onClick = {
-                                        selectedLengthCode = code
-                                        val targets = durationMenuTargets.ifEmpty { selectedNotes.ifEmpty {
-                                            if (movable) setOf(NotePosition(selectedEvent, selectedString)) else emptySet()
-                                        } }
-                                        if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
-                                        else if (targets.isNotEmpty()) onSetLength(targets, code)
-                                        durationMenuTargets = emptySet()
-                                        showLengthMenu = false
-                                    })
+                                        )
+                                    }
                                 }
                             }
                         }
