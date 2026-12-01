@@ -51,11 +51,15 @@ actual fun GuitarInputPanel(
     compactPortrait: Boolean,
     onDetectedPitches: (List<Int>, ChordSymbol?) -> Unit
 ) {
-    var panelExpanded by remember(mode) {
-        mutableStateOf(PlatformPreferences.get("guitarInputPanelExpanded_${mode.name}")?.toBooleanStrictOrNull() ?: true)
+    var panelExpanded by remember(mode, compactPortrait) {
+        mutableStateOf(
+            if (compactPortrait && mode == GuitarInputMode.TAB_RECORD) true
+            else PlatformPreferences.get("guitarInputPanelExpanded_${mode.name}")?.toBooleanStrictOrNull() ?: true
+        )
     }
     val inlineCollapseControl = compactPortrait || compactLandscape
-    if (!inlineCollapseControl || !panelExpanded) {
+    val tabSheetRecording = compactPortrait && mode == GuitarInputMode.TAB_RECORD
+    if (!tabSheetRecording && (!inlineCollapseControl || !panelExpanded)) {
         IconButton(
             onClick = {
                 panelExpanded = !panelExpanded
@@ -210,7 +214,7 @@ actual fun GuitarInputPanel(
                         },
                         modifier = Modifier.size(24.dp).semantics { contentDescription = "Collapse guitar input" }
                     ) { Text("⌃", fontSize = 16.sp) }
-                } else if (compactPortrait) {
+                } else if (compactPortrait && mode != GuitarInputMode.TAB_RECORD) {
                     androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                     IconButton(
                         onClick = {

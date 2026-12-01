@@ -934,15 +934,15 @@ fun applyGroupFretOperation(document: TabDocument, request: GroupFretRequest): G
     if (request.operation == GroupFretOperation.TRANSPOSE && request.semitones !in -48..48) {
         return GroupFretResult(document, false, "Transpose amount must be between −48 and 48 semitones.")
     }
-    if (request.operation != GroupFretOperation.TRANSPOSE && request.selectedNotes.isEmpty()) {
-        return GroupFretResult(document, false, "Rectangle-select notes first; each selection adds to the current selection.")
+    if (request.selectedNotes.isEmpty()) {
+        return GroupFretResult(document, false, "Select notes first; each selection adds to the current selection.")
     }
     var movedNotes = 0
     val movedSelection = linkedSetOf<NotePosition>()
     val transformed = mutableListOf<TabEvent>()
     for ((eventIndex, event) in document.events.withIndex()) {
         val notes = event.frets.mapIndexedNotNull { string, fret ->
-            fret?.let { NoteToPlace(string, document.tuning[string] + it + if (request.operation == GroupFretOperation.TRANSPOSE) request.semitones else 0, event.actions.getOrNull(string), event.lengthCodes.getOrNull(string), event.durationUnits.getOrNull(string), request.operation == GroupFretOperation.TRANSPOSE || NotePosition(eventIndex, string) in request.selectedNotes) }
+            fret?.let { NoteToPlace(string, document.tuning[string] + it + if (request.operation == GroupFretOperation.TRANSPOSE && NotePosition(eventIndex, string) in request.selectedNotes) request.semitones else 0, event.actions.getOrNull(string), event.lengthCodes.getOrNull(string), event.durationUnits.getOrNull(string), NotePosition(eventIndex, string) in request.selectedNotes) }
         }
         if (notes.isEmpty()) {
             transformed += event
@@ -1010,7 +1010,7 @@ fun applyGroupFretOperation(document: TabDocument, request: GroupFretRequest): G
     val operationName = when (request.operation) {
         GroupFretOperation.RAISE_MINIMUM -> "Minimum fret updated for selected notes"
         GroupFretOperation.LOWER_MAXIMUM -> "Maximum fret updated for selected notes"
-        GroupFretOperation.TRANSPOSE -> "Transpose entire song by ${request.semitones} semitones"
+        GroupFretOperation.TRANSPOSE -> "Transpose selected ${if (request.selectedNotes.size == 1) "note" else "notes"} by ${request.semitones} ${if (kotlin.math.abs(request.semitones) == 1) "semitone" else "semitones"}"
     }
     val message = if (movedNotes == 0) "$operationName: no notes needed to move." else "$operationName: repositioned $movedNotes note${if (movedNotes == 1) "" else "s"}."
     return GroupFretResult(document.copy(events = transformed), true, message, movedSelection)

@@ -894,6 +894,14 @@ private fun EditorPage(
     val selectedNotePositions = selectedNotes.filter { position ->
         document.events.getOrNull(position.eventIndex)?.frets?.getOrNull(position.stringIndex) != null
     }.toSet()
+    val selectedFretValues = selectedNotePositions.mapNotNull { position ->
+        document.events.getOrNull(position.eventIndex)?.frets?.getOrNull(position.stringIndex)
+    }
+    val selectedFretSummary = when {
+        selectedFretValues.isEmpty() -> "No notes selected"
+        selectedFretValues.minOrNull() == selectedFretValues.maxOrNull() -> "${selectedNotePositions.size} ${if (selectedNotePositions.size == 1) "note" else "notes"} · fret ${selectedFretValues.first()}"
+        else -> "${selectedNotePositions.size} notes · frets ${selectedFretValues.minOrNull()}–${selectedFretValues.maxOrNull()}"
+    }
     val unplayableNoteCount = document.unplayableNotePositions().size
     val noteClipboardCanPaste = selectionClipboard?.let { it.sourcePartId == document.activePart.id && it.stringCount == document.tuning.size } == true
     val notePositionsToDelete = if (selectedNotePositions.isNotEmpty()) selectedNotePositions else if (selectMode) {
@@ -996,7 +1004,7 @@ private fun EditorPage(
         groupTransformMessage = result.message
         if (result.applied) selectedNotes = result.movedSelection
     }
-    val editorActionButtons: @Composable () -> Unit = {
+    val editorActionButtons: @Composable (Boolean) -> Unit = { compactMobileControls ->
         if (editMode) {
                     Spacer(Modifier.height(12.dp))
                     val movable = selectedEvent >= 0 && selectedString >= 0 && document.events.getOrNull(selectedEvent)?.frets?.getOrNull(selectedString) != null
@@ -1018,15 +1026,30 @@ private fun EditorPage(
                                 selectedNotes = onPasteNotes(selectionClipboard!!, playheadEventIndex)
                             }) { Text("Paste notes") }
                         }
-                        OutlinedButton(onClick = {
-                            markerPlacement = if (markerPlacement == MarkerPlacement.BAR) null else MarkerPlacement.BAR
-                        }) { Text(if (markerPlacement == MarkerPlacement.BAR) "Place bar line…" else "Place bar line") }
-                        OutlinedButton(onClick = {
-                            markerPlacement = if (markerPlacement == MarkerPlacement.REPEAT_START) null else MarkerPlacement.REPEAT_START
-                        }) { Text(if (markerPlacement == MarkerPlacement.REPEAT_START) "Place repeat start…" else "Repeat start") }
-                        OutlinedButton(onClick = {
-                            markerPlacement = if (markerPlacement == MarkerPlacement.REPEAT_END) null else MarkerPlacement.REPEAT_END
-                        }) { Text(if (markerPlacement == MarkerPlacement.REPEAT_END) "Place repeat end…" else "Repeat end") }
+                        if (compactMobileControls) {
+                            listOf(
+                                MarkerPlacement.BAR to "Place bar line",
+                                MarkerPlacement.REPEAT_START to "Place repeat start",
+                                MarkerPlacement.REPEAT_END to "Place repeat end"
+                            ).forEach { (marker, label) ->
+                                IconButton(
+                                    onClick = { markerPlacement = if (markerPlacement == marker) null else marker },
+                                    modifier = Modifier.size(44.dp)
+                                        .background(if (markerPlacement == marker) selection else Color.Transparent, RoundedCornerShape(10.dp))
+                                        .semantics { contentDescription = label }
+                                ) { TabMarkerActionIcon(marker) }
+                            }
+                        } else {
+                            OutlinedButton(onClick = {
+                                markerPlacement = if (markerPlacement == MarkerPlacement.BAR) null else MarkerPlacement.BAR
+                            }) { Text(if (markerPlacement == MarkerPlacement.BAR) "Place bar line…" else "Place bar line") }
+                            OutlinedButton(onClick = {
+                                markerPlacement = if (markerPlacement == MarkerPlacement.REPEAT_START) null else MarkerPlacement.REPEAT_START
+                            }) { Text(if (markerPlacement == MarkerPlacement.REPEAT_START) "Place repeat start…" else "Repeat start") }
+                            OutlinedButton(onClick = {
+                                markerPlacement = if (markerPlacement == MarkerPlacement.REPEAT_END) null else MarkerPlacement.REPEAT_END
+                            }) { Text(if (markerPlacement == MarkerPlacement.REPEAT_END) "Place repeat end…" else "Repeat end") }
+                        }
                         document.events.getOrNull(selectedBarEvent)?.takeIf { it.repeatEndAfter }?.let { repeatEvent ->
                             RepeatCountDragControl(repeatEvent.repeatCount) { delta -> onAdjustRepeatCount(selectedBarEvent, delta) }
                         }
@@ -1110,7 +1133,7 @@ private fun EditorPage(
                                 }
                             }
                         }
-                        if (notePositionsToDelete.isNotEmpty()) {
+                        if (notePositionsToDelete.isNotEmpty() && !compactMobileControls) {
                             OutlinedButton(onClick = deleteSelectedNotes) {
                                 Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete ${notePositionsToDelete.size} notes")
                             }
@@ -1147,34 +1170,83 @@ private fun EditorPage(
                             }) { Text("Clear selection") }
                         }
                     }
-        Spacer(Modifier.height(10.dp))
         Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(12.dp)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (compactMobileControls) {
+                    Text("Selection & transpose", color = green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(selectedFretSummary, Modifier.weight(1f), color = if (selectedFretValues.isEmpty()) muted else ink, fontSize = 12.sp)
+                        OutlinedButton(
+                            onClick = {
+                                selectedNotes = document.events.flatMapIndexed { eventIndex, event ->
+                                    event.frets.mapIndexedNotNull { stringIndex, fret ->
+                                        if (fret == null) null else NotePosition(eventIndex, stringIndex)
+                                    }
+                                }.toSet()
+                            },
+                            enabled = document.events.any { event -> event.frets.any { it != null } },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("Select all") }
+                    }
+                    Text("Transpose selection", fontSize = 12.sp, color = ink)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(transposeSemitones, { raw ->
+                            transposeSemitones = raw.filterIndexed { index, char -> char.isDigit() || index == 0 && char == '-' }.take(3)
+                        }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true)
+                        Button(
+                            enabled = selectedNotePositions.isNotEmpty() && transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
+                            onClick = {
+                                val result = onGroupTransform(GroupFretRequest(
+                                    GroupFretOperation.TRANSPOSE,
+                                    minimumFret = 0,
+                                    maximumFret = 36,
+                                    semitones = transposeSemitones.toIntOrNull() ?: 999,
+                                    selectedNotes = selectedNotePositions
+                                ))
+                                groupTransformMessage = result.message
+                                if (result.applied) selectedNotes = result.movedSelection
+                            }
+                        ) { Text("Transpose") }
+                    }
+                    if (groupTransformMessage.isNotBlank()) {
+                        Text(groupTransformMessage, fontSize = 12.sp, color = if (groupTransformMessage.contains("Could not") || groupTransformMessage.contains("must be") || groupTransformMessage.contains("Select notes")) error else muted)
+                    }
+                } else {
                     TextButton(onClick = { showFretTools = !showFretTools }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                         Text(if (showFretTools) "Fret range & transpose ▴" else "Fret range & transpose ▾")
                     }
                 }
-                if (showFretTools) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Fret range", fontSize = 13.sp, color = ink, fontWeight = FontWeight.Medium)
+                if (!compactMobileControls && showFretTools) {
+                    Text("Fret range & transpose", color = green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text("Fret range", fontSize = 12.sp, color = ink)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedTextField(minimumFret, { value ->
                             minimumFret = value.filter(Char::isDigit).take(2)
                             applyFretLimitEdit(GroupFretOperation.RAISE_MINIMUM, minimumFret)
-                        }, Modifier.width(84.dp), label = { Text("Min") }, singleLine = true)
+                        }, Modifier.width(76.dp), label = { Text("Min") }, singleLine = true)
                         Text("to", color = muted)
                         OutlinedTextField(maximumFret, { value ->
                             maximumFret = value.filter(Char::isDigit).take(2)
                             applyFretLimitEdit(GroupFretOperation.LOWER_MAXIMUM, maximumFret)
-                        }, Modifier.width(84.dp), label = { Text("Max") }, singleLine = true)
-                        Text("Transpose song", fontSize = 13.sp, color = ink, fontWeight = FontWeight.Medium)
+                        }, Modifier.width(76.dp), label = { Text("Max") }, singleLine = true)
+                    }
+                    Text("Transpose song", fontSize = 12.sp, color = ink)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedTextField(transposeSemitones, { raw ->
                             transposeSemitones = raw.filterIndexed { index, char -> char.isDigit() || index == 0 && char == '-' }.take(3)
                         }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true)
                         Button(
                             enabled = transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
                             onClick = {
-                                val result = onGroupTransform(GroupFretRequest(GroupFretOperation.TRANSPOSE, minimumFret.toIntOrNull() ?: -1, maximumFret.toIntOrNull() ?: -1, transposeSemitones.toIntOrNull() ?: 999))
+                            val result = onGroupTransform(GroupFretRequest(
+                                GroupFretOperation.TRANSPOSE,
+                                minimumFret.toIntOrNull() ?: -1,
+                                maximumFret.toIntOrNull() ?: -1,
+                                transposeSemitones.toIntOrNull() ?: 999,
+                                selectedNotes = document.events.flatMapIndexed { eventIndex, event ->
+                                    event.frets.mapIndexedNotNull { stringIndex, fret -> if (fret == null) null else NotePosition(eventIndex, stringIndex) }
+                                }.toSet()
+                            ))
                                 groupTransformMessage = result.message
                                 if (result.applied) selectedNotes = emptySet()
                             }
@@ -1189,7 +1261,7 @@ private fun EditorPage(
     }
     val editorActions: @Composable () -> Unit = {
         EditModeToggle(editMode, onEditModeChange)
-        editorActionButtons()
+        editorActionButtons(false)
     }
     ModalNavigationDrawer(
         drawerState = mobileControlsDrawer,
@@ -1221,28 +1293,10 @@ private fun EditorPage(
     val tabControlsSheetState = rememberBottomSheetScaffoldState()
     val tabPullupControls: @Composable ColumnScope.() -> Unit = {
         Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState())) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            IconButton(
-                onClick = {
-                    coroutineScope.launch {
-                        val sheet = tabControlsSheetState.bottomSheetState
-                        if (sheet.currentValue == SheetValue.PartiallyExpanded) sheet.expand() else sheet.partialExpand()
-                    }
-                },
-                modifier = Modifier.semantics { contentDescription = "Expand or collapse Tab controls" }
-            ) { Text("⌃", color = muted) }
-            phonePlaybackButton()
-        }
-            PhoneCollapsibleControlSection(
-                title = "Note entry",
-                summary = "Edit mode ${if (editMode) "On" else "Off"} · Fret $entryFret · ${legacyLengthLabel(selectedLengthCode)}" +
-                    notePositionsToDelete.takeIf { it.isNotEmpty() }?.let { " · ${it.size} selected" }.orEmpty(),
-                preferenceKey = "phoneTabNoteControlsExpanded",
-                trailingContent = {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                phonePlaybackButton()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Note entry", modifier = Modifier.weight(1f), color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                     TextButton(
                         onClick = deleteSelectedNotes,
                         enabled = editMode && notePositionsToDelete.isNotEmpty(),
@@ -1255,56 +1309,27 @@ private fun EditorPage(
                             }
                         }
                     ) {
-                        Text(
-                            when (notePositionsToDelete.size) {
-                                0 -> "Delete"
-                                1 -> "Delete note"
-                                else -> "Delete ${notePositionsToDelete.size}"
-                            },
-                            fontSize = 11.sp
-                        )
+                        Text(when (notePositionsToDelete.size) {
+                            0 -> "Delete"
+                            1 -> "Delete note"
+                            else -> "Delete ${notePositionsToDelete.size}"
+                        }, fontSize = 11.sp)
                     }
-                },
-            ) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FlowRow(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically
-                    ) {
-                        EditModeToggle(editMode, onEditModeChange)
-                        if (editMode) {
+                }
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    EditModeToggle(editMode, onEditModeChange)
+                    if (editMode) {
                         OutlinedButton(onClick = { selectMode = !selectMode }) {
                             Text(if (selectMode) "Select mode on" else "Select notes")
                         }
-                        if (selectedNotePositions.isNotEmpty()) {
-                            OutlinedButton(onClick = { onCopyNotes(selectedNotePositions) }) { Text("Copy") }
-                            OutlinedButton(onClick = {
-                                onCutNotes(selectedNotePositions)
-                                selectedNotes = emptySet()
-                            }) { Text("Cut") }
-                        }
-                        if (noteClipboardCanPaste) {
-                            OutlinedButton(onClick = {
-                                selectedNotes = onPasteNotes(selectionClipboard!!, playheadEventIndex)
-                            }) { Text("Paste") }
-                        }
-                        OutlinedButton(
-                            onClick = deleteSelectedNotes,
-                            enabled = notePositionsToDelete.isNotEmpty(),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.semantics {
-                                contentDescription = when (notePositionsToDelete.size) {
-                                    0 -> "Delete selected notes, no note selected"
-                                    1 -> "Delete selected note"
-                                    else -> "Delete ${notePositionsToDelete.size} selected notes"
-                                }
-                            }
-                        ) { Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete selected") }
                     }
-                    }
-                    if (editMode) {
+                }
+                if (editMode) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         OutlinedButton(
                             onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) },
@@ -1361,33 +1386,17 @@ private fun EditorPage(
                     if (unplayableNoteCount > 0) {
                         Text("$unplayableNoteCount invalid fret${if (unplayableNoteCount == 1) "" else "s"}: correct before playback or MusicXML export.", color = error, fontSize = 11.sp)
                     }
-                    } else {
-                        Text("Turn on Edit mode to add, move, or change notes.", Modifier.padding(horizontal = 4.dp), color = muted, fontSize = 11.sp)
-                    }
+                } else {
+                    Text("Turn on Edit mode to add, move, or change notes.", Modifier.padding(horizontal = 4.dp), color = muted, fontSize = 11.sp)
                 }
             }
-            PhoneCollapsibleControlSection(
-                title = "Editing",
-                summary = "Bar lines · repeats · note tools · transpose",
-                preferenceKey = "phoneTabEditingControlsExpandedPortrait",
-                initiallyExpanded = true,
-                content = {
-                    if (tabletLayout && editMode) historyActions()
-                    editorActionButtons()
-                }
-            )
-            PhoneCollapsibleControlSection(
-                title = "Playback",
-                summary = "${document.tempoChanges.firstOrNull { it.eventIndex == 0 }?.beatsPerMinute ?: 120} BPM · ${if (selectedPlaybackRange != null) "passage loop" else "full tab"}",
-                preferenceKey = "phoneTabPlaybackControlsExpanded",
-                content = phonePlaybackOptions
-            )
-            PhoneCollapsibleControlSection(
-                title = "Recording",
-                summary = "Microphone note capture",
-                preferenceKey = "phoneTabRecordingControlsExpanded",
-                content = phoneRecordingControls
-            )
+            Text("Editing", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (tabletLayout && editMode) historyActions()
+            editorActionButtons(true)
+            Text("Playback", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            phonePlaybackOptions()
+            Text("Recording", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            phoneRecordingControls()
         }
     }
     val tabScreenContent: @Composable ColumnScope.() -> Unit = {
@@ -2151,7 +2160,7 @@ private fun EditorPage(
                 summary = if (editMode) "Bar lines · repeats · note tools · transpose" else "Turn on Edit mode to change the tab",
                 preferenceKey = "phoneTabEditingControlsExpandedLandscape",
                 initiallyExpanded = false,
-                content = editorActionButtons
+                content = { editorActionButtons(phoneLayout) }
             )
         }
         if (!phoneLayout && !tabletLayout) editorActions()
@@ -2371,6 +2380,26 @@ private fun lengthCodeForUnits(units: Int, divisions: Int): Int? = (1..12).first
 private fun DurationGlyphIcon(code: Int, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         drawDurationGlyph(code, Offset(size.width / 2f, size.height - 4.dp.toPx()), green, 1.dp.toPx())
+    }
+}
+
+@Composable
+private fun TabMarkerActionIcon(marker: MarkerPlacement) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 2.dp.toPx()
+        val centerX = size.width / 2f
+        val top = 2.dp.toPx()
+        val bottom = size.height - top
+        val barX = if (marker == MarkerPlacement.REPEAT_END) size.width * 0.65f else size.width * 0.35f
+        drawLine(green, Offset(barX, top), Offset(barX, bottom), strokeWidth = stroke)
+        if (marker == MarkerPlacement.BAR) {
+            drawLine(green, Offset(centerX, top), Offset(centerX, bottom), strokeWidth = stroke)
+        } else {
+            val dotsX = if (marker == MarkerPlacement.REPEAT_START) size.width * 0.68f else size.width * 0.32f
+            listOf(size.height * 0.38f, size.height * 0.62f).forEach { y ->
+                drawCircle(green, radius = 1.7.dp.toPx(), center = Offset(dotsX, y))
+            }
+        }
     }
 }
 
