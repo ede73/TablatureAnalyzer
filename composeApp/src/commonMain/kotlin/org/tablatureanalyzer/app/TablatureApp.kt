@@ -883,10 +883,7 @@ private fun EditorPage(
     var groupDragFretDelta by remember { mutableIntStateOf(0) }
     var groupDragStringDelta by remember { mutableIntStateOf(0) }
     var heldNote by remember { mutableStateOf<NotePosition?>(null) }
-    var minimumFret by remember { mutableStateOf("0") }
-    var maximumFret by remember { mutableStateOf("12") }
     var transposeSemitones by remember { mutableStateOf("0") }
-    var showFretTools by remember { mutableStateOf(false) }
     var groupTransformMessage by remember { mutableStateOf("") }
     var selectedNotes by remember { mutableStateOf(emptySet<NotePosition>()) }
     var selectMode by remember { mutableStateOf(false) }
@@ -947,15 +944,6 @@ private fun EditorPage(
             indices.minOrNull()!!..indices.maxOrNull()!!
         })
     }
-    LaunchedEffect(selectedNotes, document) {
-        val frets = selectedNotes.mapNotNull { position ->
-            document.events.getOrNull(position.eventIndex)?.takeIf { it.restDurationUnits == null }?.frets?.getOrNull(position.stringIndex)
-        }
-        if (frets.isNotEmpty()) {
-            minimumFret = frets.minOrNull().toString()
-            maximumFret = frets.maxOrNull().toString()
-        }
-    }
     var selectionRect by remember { mutableStateOf<Rect?>(null) }
     var selectionLasso by remember { mutableStateOf<List<Offset>?>(null) }
     var markerPlacement by remember { mutableStateOf<MarkerPlacement?>(null) }
@@ -998,17 +986,14 @@ private fun EditorPage(
         else if (phoneLayout && openControlsRequest > 0) mobileControlsDrawer.open()
         else if (tabletLayout && openControlsRequest > 0) mobileControlsDrawer.open()
     }
-    fun applyFretLimitEdit(operation: GroupFretOperation, input: String) {
-        val limit = input.toIntOrNull()?.takeIf { it in 0..36 } ?: return
-        if (selectedNotes.isEmpty()) return
-        val request = when (operation) {
-            GroupFretOperation.RAISE_MINIMUM -> GroupFretRequest(operation, limit, maximumFret.toIntOrNull() ?: -1, selectedNotes = selectedNotes)
-            GroupFretOperation.LOWER_MAXIMUM -> GroupFretRequest(operation, minimumFret.toIntOrNull() ?: -1, limit, selectedNotes = selectedNotes)
-            GroupFretOperation.TRANSPOSE -> return
-        }
-        val result = onGroupTransform(request)
-        groupTransformMessage = result.message
-        if (result.applied) selectedNotes = result.movedSelection
+    val selectAllNotes: () -> Unit = {
+        selectedNotes = document.events.flatMapIndexed { eventIndex, event ->
+            event.frets.mapIndexedNotNull { stringIndex, fret ->
+                if (fret == null) null else NotePosition(eventIndex, stringIndex)
+            }
+        }.toSet()
+        selectedRestEvent = -1
+        selectedBarEvent = -1
     }
     val editorActionButtons: @Composable (Boolean) -> Unit = { compactMobileControls ->
         if (editMode) {
@@ -1016,7 +1001,7 @@ private fun EditorPage(
                     val movable = selectedEvent >= 0 && selectedString >= 0 && document.events.getOrNull(selectedEvent)?.frets?.getOrNull(selectedString) != null
                     FlowRow(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = if (compactMobileControls) Arrangement.spacedBy(6.dp) else Arrangement.SpaceEvenly,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1176,6 +1161,7 @@ private fun EditorPage(
                             }) { Text("Clear selection") }
                         }
                     }
+        if (editMode) {
         if (!compactMobileControls) Spacer(Modifier.height(10.dp))
         Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(12.dp)) {
             Column(
@@ -1190,13 +1176,7 @@ private fun EditorPage(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(selectedFretSummary, Modifier.weight(1f), color = if (selectedFretValues.isEmpty()) muted else ink, fontSize = 12.sp)
                         OutlinedButton(
-                            onClick = {
-                                selectedNotes = document.events.flatMapIndexed { eventIndex, event ->
-                                    event.frets.mapIndexedNotNull { stringIndex, fret ->
-                                        if (fret == null) null else NotePosition(eventIndex, stringIndex)
-                                    }
-                                }.toSet()
-                            },
+                            onClick = selectAllNotes,
                             enabled = document.events.any { event -> event.frets.any { it != null } },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) { Text("Select all") }
@@ -1225,43 +1205,57 @@ private fun EditorPage(
                         Text(groupTransformMessage, fontSize = 12.sp, color = if (groupTransformMessage.contains("Could not") || groupTransformMessage.contains("must be") || groupTransformMessage.contains("Select notes")) error else muted)
                     }
                 } else {
-                    TextButton(onClick = { showFretTools = !showFretTools }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text(if (showFretTools) "Fret range & transpose ▴" else "Fret range & transpose ▾")
-                    }
-                }
-                if (!compactMobileControls && showFretTools) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Fret range", fontSize = 13.sp, color = ink, fontWeight = FontWeight.Medium)
-                        OutlinedTextField(minimumFret, { value ->
-                            minimumFret = value.filter(Char::isDigit).take(2)
-                            applyFretLimitEdit(GroupFretOperation.RAISE_MINIMUM, minimumFret)
-                        }, Modifier.width(84.dp), label = { Text("Min") }, singleLine = true)
-                        Text("to", color = muted)
-                        OutlinedTextField(maximumFret, { value ->
-                            maximumFret = value.filter(Char::isDigit).take(2)
-                            applyFretLimitEdit(GroupFretOperation.LOWER_MAXIMUM, maximumFret)
-                        }, Modifier.width(84.dp), label = { Text("Max") }, singleLine = true)
-                        Text("Transpose song", fontSize = 13.sp, color = ink, fontWeight = FontWeight.Medium)
-                        OutlinedTextField(transposeSemitones, { raw ->
-                            transposeSemitones = raw.filterIndexed { index, char -> char.isDigit() || index == 0 && char == '-' }.take(3)
-                        }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true)
-                        Button(
-                            enabled = transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
-                            onClick = {
-                                val allNotes = document.events.flatMapIndexed { eventIndex, event ->
-                                    event.frets.mapIndexedNotNull { stringIndex, fret -> if (fret == null) null else NotePosition(eventIndex, stringIndex) }
-                                }.toSet()
-                                val result = onGroupTransform(GroupFretRequest(
-                                    GroupFretOperation.TRANSPOSE,
-                                    minimumFret.toIntOrNull() ?: -1,
-                                    maximumFret.toIntOrNull() ?: -1,
-                                    transposeSemitones.toIntOrNull() ?: 999,
-                                    selectedNotes = allNotes
-                                ))
-                                groupTransformMessage = result.message
-                                if (result.applied) selectedNotes = emptySet()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Selection", color = green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(selectedFretSummary, Modifier.weight(1f), color = if (selectedNotePositions.isEmpty()) muted else ink, fontSize = 13.sp)
+                                OutlinedButton(
+                                    onClick = selectAllNotes,
+                                    enabled = document.events.any { event -> event.frets.any { it != null } },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) { Text("Select all") }
                             }
-                        ) { Text("Transpose") }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Transpose", color = green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(transposeSemitones, { raw ->
+                                    transposeSemitones = raw.filterIndexed { index, char -> char.isDigit() || index == 0 && char == '-' }.take(3)
+                                }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true)
+                                Button(
+                                    enabled = selectedNotePositions.isNotEmpty() && transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
+                                    onClick = {
+                                        val result = onGroupTransform(GroupFretRequest(
+                                            GroupFretOperation.TRANSPOSE,
+                                            minimumFret = 0,
+                                            maximumFret = 36,
+                                            semitones = transposeSemitones.toIntOrNull() ?: 999,
+                                            selectedNotes = selectedNotePositions
+                                        ))
+                                        groupTransformMessage = result.message
+                                        if (result.applied) selectedNotes = result.movedSelection
+                                    }
+                                ) { Text("Selected") }
+                                OutlinedButton(
+                                    enabled = document.events.any { event -> event.frets.any { it != null } } && transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
+                                    onClick = {
+                                        val allNotes = document.events.flatMapIndexed { eventIndex, event ->
+                                            event.frets.mapIndexedNotNull { stringIndex, fret -> if (fret == null) null else NotePosition(eventIndex, stringIndex) }
+                                        }.toSet()
+                                        val result = onGroupTransform(GroupFretRequest(
+                                            GroupFretOperation.TRANSPOSE,
+                                            minimumFret = 0,
+                                            maximumFret = 36,
+                                            semitones = transposeSemitones.toIntOrNull() ?: 999,
+                                            selectedNotes = allNotes
+                                        ))
+                                        groupTransformMessage = result.message
+                                        if (result.applied) selectedNotes = emptySet()
+                                    }
+                                ) { Text("Song") }
+                            }
+                        }
                     }
                     if (groupTransformMessage.isNotBlank()) {
                         Text(groupTransformMessage, fontSize = 12.sp, color = if (groupTransformMessage.contains("Could not") || groupTransformMessage.contains("must be") || groupTransformMessage.contains("Select notes")) error else muted)
@@ -1269,9 +1263,20 @@ private fun EditorPage(
                 }
             }
         }
+        }
     }
     val editorActions: @Composable () -> Unit = {
-        EditModeToggle(editMode, onEditModeChange)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EditModeToggle(editMode, onEditModeChange)
+            if (editMode) {
+                OutlinedButton(
+                    onClick = { selectMode = !selectMode },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (selectMode) "Select mode on" else "Select notes"
+                    }
+                ) { Text(if (selectMode) "Select mode on" else "Select notes") }
+            }
+        }
         editorActionButtons(false)
     }
     ModalNavigationDrawer(
@@ -1406,8 +1411,10 @@ private fun EditorPage(
             editorActionButtons(true)
             Text("Playback", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             phonePlaybackOptions()
-            Text("Recording", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            phoneRecordingControls()
+            if (editMode) {
+                Text("Recording", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                phoneRecordingControls()
+            }
         }
     }
     val tabScreenContent: @Composable ColumnScope.() -> Unit = {

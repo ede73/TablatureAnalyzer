@@ -1,0 +1,64 @@
+package org.tablatureanalyzer.app
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
+import kotlin.test.Test
+
+class TabSelectionControlsTest {
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun desktopEditModeExposesSelectionAndShowsSelectedFretSpan() = runDesktopComposeUiTest {
+        val document = TabDocument(
+            tuning = listOf(64, 59, 55, 50, 45, 40),
+            events = listOf(
+                TabEvent(listOf(null, null, 5, null, null, null)),
+                TabEvent(listOf(null, null, null, 7, null, null))
+            )
+        )
+        setContent { MaterialTheme { TablatureApp(initialDocument = document) } }
+
+        if (onAllNodesWithText("Selection").fetchSemanticsNodes().isNotEmpty()) {
+            onNodeWithContentDescription("Edit mode").performClick()
+        }
+        onAllNodesWithText("Selection").assertCountEquals(0)
+        onAllNodesWithText("Transpose").assertCountEquals(0)
+        onNodeWithContentDescription("Edit mode").performClick()
+        onNodeWithText("Select notes").assertIsDisplayed()
+        onNodeWithText("Selection").assertIsDisplayed()
+        onNodeWithText("Transpose").assertIsDisplayed()
+        onAllNodesWithText("Fret range & transpose ▾").assertCountEquals(0)
+        onAllNodesWithText("Min").assertCountEquals(0)
+        onAllNodesWithText("Max").assertCountEquals(0)
+
+        onNodeWithText("Select notes").performClick()
+        onNodeWithText("Select mode on").assertIsDisplayed()
+        onNodeWithTag("tablature-score").performTouchInput {
+            click(Offset(100.dp.toPx(), 90.dp.toPx()))
+        }
+        onNodeWithTag("tablature-score")
+            .assertContentDescriptionEquals("Tablature score: 2 notes, 1 selected")
+
+        onNodeWithText("Select all").performClick()
+        onNodeWithTag("tablature-score")
+            .assertContentDescriptionEquals("Tablature score: 2 notes, 2 selected")
+        onNodeWithText("2 notes · frets 5–7").assertIsDisplayed()
+
+        onNodeWithContentDescription("Edit mode").performClick()
+        onAllNodesWithText("Selection").assertCountEquals(0)
+        onAllNodesWithText("Transpose").assertCountEquals(0)
+        onAllNodesWithText("Select notes").assertCountEquals(0)
+    }
+}
