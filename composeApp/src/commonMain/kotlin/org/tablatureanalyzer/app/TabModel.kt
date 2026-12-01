@@ -703,7 +703,7 @@ fun moveNote(document: TabDocument, eventIndex: Int, fromString: Int, toString: 
     val oldFret = event.frets.getOrNull(fromString) ?: return document
     val absolutePitch = document.tuning[fromString] + oldFret
     val newFret = absolutePitch - document.tuning[toString]
-    if (newFret !in 0..36 || event.frets[toString] != null) return document
+    if (newFret !in -36..36 || event.frets[toString] != null) return document
     val changed = event.frets.toMutableList()
     val actions = event.actions.toMutableList()
     val lengths = event.lengthCodes.toMutableList()
@@ -745,9 +745,9 @@ data class BatchNoteMoveResult(
     val applied: Boolean
 )
 
-/** Shift a rectangle selection together by one string, preserving every selected note's pitch. */
+/** Shift a selection together across strings, preserving pitch even when a target fret needs repair. */
 fun moveNotesInDirection(document: TabDocument, selection: Set<NotePosition>, direction: Int): BatchNoteMoveResult {
-    if (selection.isEmpty() || direction !in -1..1 || direction == 0) return BatchNoteMoveResult(document, selection, false)
+    if (selection.isEmpty() || direction == 0 || kotlin.math.abs(direction) >= document.tuning.size) return BatchNoteMoveResult(document, selection, false)
     val byEvent = selection.groupBy { it.eventIndex }
     data class Move(val from: Int, val to: Int, val fret: Int, val action: Char?, val length: Int?, val duration: Int?)
     val movesByEvent = mutableMapOf<Int, List<Move>>()
@@ -762,7 +762,7 @@ fun moveNotesInDirection(document: TabDocument, selection: Set<NotePosition>, di
             val oldFret = event.frets[from] ?: return BatchNoteMoveResult(document, selection, false)
             if (event.frets[to] != null && to !in sources) return BatchNoteMoveResult(document, selection, false)
             val newFret = document.tuning[from] + oldFret - document.tuning[to]
-            if (newFret !in 0..36) return BatchNoteMoveResult(document, selection, false)
+            if (newFret !in -36..36) return BatchNoteMoveResult(document, selection, false)
             Move(from, to, newFret, event.actions.getOrNull(from), event.lengthCodes.getOrNull(from), event.durationUnits.getOrNull(from))
         }
         movesByEvent[eventIndex] = moves
@@ -796,6 +796,113 @@ fun moveNotesInDirection(document: TabDocument, selection: Set<NotePosition>, di
 enum class GroupFretOperation { RAISE_MINIMUM, LOWER_MAXIMUM, TRANSPOSE }
 
 data class NotePosition(val eventIndex: Int, val stringIndex: Int)
+
+fun TabDocument.unplayableNotePositions(): Set<NotePosition> = events.flatMapIndexed { eventIndex, event ->
+    event.frets.mapIndexedNotNull { stringIndex, fret ->
+        NotePosition(eventIndex, stringIndex).takeIf { fret != null && fret !in 0..36 }
+    }
+}.toSet()
+
+fun TabDocument.hasUnplayableNotes(): Boolean = parts.any { part ->
+    part.events.any { event -> event.frets.any { fret -> fret != null && fret !in 0..36 } }
+}
+
+data class TabNoteClipboard(
+    val sourcePartId: String,
+    val stringCount: Int,
+    val events: List<TabEvent>,
+)
+
+fun copySelectedNotes(document: TabDocument, selection: Set<NotePosition>): TabNoteClipboard? {
+    val valid = selection.filterTo(linkedSetOf()) { position ->
+        document.events.getOrNull(position.eventIndex)?.frets?.getOrNull(position.stringIndex) != null
+    }
+    if (valid.isEmpty()) return null
+    val firstEvent = valid.minOf { it.eventIndex }
+    val lastEvent = valid.maxOf { it.eventIndex }
+    val copiedEvents = (firstEvent..lastEvent).map { eventIndex ->
+        val source = document.events[eventIndex]
+        val selectedStrings = valid.asSequence().filter { it.eventIndex == eventIndex }.map { it.stringIndex }.toSet()
+        TabEvent(
+            frets = source.frets.mapIndexed { string, fret -> fret.takeIf { string in selectedStrings } },
+            actions = source.actions.mapIndexed { string, action -> action.takeIf { string in selectedStrings } },
+            lengthCodes = source.lengthCodes.mapIndexed { string, length -> length.takeIf { string in selectedStrings } },
+            durationUnits = source.durationUnits.mapIndexed { string, duration -> duration.takeIf { string in selectedStrings } },
+        )
+    }
+    return TabNoteClipboard(document.activePart.id, document.tuning.size, copiedEvents)
+}
+
+/** Remove selected notes while retaining their timeline slots for a lossless cut/paste. */
+fun cutSelectedNotes(document: TabDocument, selection: Set<NotePosition>): TabDocument {
+    if (selection.isEmpty()) return document
+    val grouped = selection.groupBy { it.eventIndex }
+    val events = document.events.toMutableList()
+    for ((eventIndex, positions) in grouped) {
+        val source = events.getOrNull(eventIndex) ?: continue
+        val frets = source.frets.toMutableList()
+        val actions = source.actions.toMutableList()
+        val lengths = source.lengthCodes.toMutableList()
+        val durations = source.durationUnits.toMutableList()
+        positions.forEach { position ->
+            if (frets.getOrNull(position.stringIndex) == null) return@forEach
+            frets[position.stringIndex] = null
+            actions[position.stringIndex] = null
+            lengths[position.stringIndex] = null
+            durations[position.stringIndex] = null
+        }
+        events[eventIndex] = source.copy(frets = frets, actions = actions, lengthCodes = lengths, durationUnits = durations)
+    }
+    return document.copy(events = events)
+}
+
+/** Paste notes before an event and shift the synchronized score timeline without overwriting it. */
+fun pasteSelectedNotes(document: TabDocument, clipboard: TabNoteClipboard, eventIndex: Int): TabDocument {
+    if (clipboard.events.isEmpty() || clipboard.stringCount != document.tuning.size || clipboard.sourcePartId != document.activePart.id) return document
+    val insertionIndex = eventIndex.coerceIn(0, document.events.size)
+    val insertedParts = document.parts.map { part ->
+        val insertedEvents = if (part.id == document.activePart.id) {
+            clipboard.events.map { clipEvent ->
+                val frets = List(part.tuning.size) { string -> clipEvent.frets.getOrNull(string) }
+                val actions = List<Char?>(part.tuning.size) { string -> clipEvent.actions.getOrNull(string) }
+                val lengths = List<Int?>(part.tuning.size) { string -> clipEvent.lengthCodes.getOrNull(string) }
+                val durations = List<Int?>(part.tuning.size) { string -> clipEvent.durationUnits.getOrNull(string) }
+                TabEvent(frets, actions, lengthCodes = lengths, durationUnits = durations)
+            }
+        } else {
+            clipboard.events.map { clipEvent ->
+                val duration = clipEvent.durationUnits.filterNotNull().maxOrNull() ?: part.divisions
+                TabEvent(List(part.tuning.size) { null }, durationUnits = List(part.tuning.size) { duration })
+            }
+        }
+        val events = part.events.toMutableList().also { it.addAll(insertionIndex, insertedEvents) }
+        val shiftedTempos = part.tempoChanges.map { change ->
+            if (change.eventIndex >= insertionIndex) change.copy(eventIndex = change.eventIndex + insertedEvents.size) else change
+        }
+        val shiftedSignatures = part.timeSignatures.map { change ->
+            if (change.eventIndex >= insertionIndex) change.copy(eventIndex = change.eventIndex + insertedEvents.size) else change
+        }
+        part.copy(events = events, tempoChanges = shiftedTempos, timeSignatures = shiftedSignatures)
+    }
+    return TabDocument.fromParts(insertedParts, document.activePart.id)
+}
+
+fun transposeSelectedNotes(document: TabDocument, selection: Set<NotePosition>, semitones: Int): BatchNoteMoveResult {
+    if (selection.isEmpty() || semitones == 0 || semitones !in -48..48) return BatchNoteMoveResult(document, selection, false)
+    val events = document.events.toMutableList()
+    for ((eventIndex, positions) in selection.groupBy { it.eventIndex }) {
+        val source = events.getOrNull(eventIndex) ?: return BatchNoteMoveResult(document, selection, false)
+        val frets = source.frets.toMutableList()
+        for (position in positions) {
+            val fret = frets.getOrNull(position.stringIndex) ?: return BatchNoteMoveResult(document, selection, false)
+            val transposed = fret + semitones
+            if (transposed !in -36..36) return BatchNoteMoveResult(document, selection, false)
+            frets[position.stringIndex] = transposed
+        }
+        events[eventIndex] = source.copy(frets = frets)
+    }
+    return BatchNoteMoveResult(document.copy(events = events), selection, true)
+}
 
 data class GroupFretRequest(
     val operation: GroupFretOperation,

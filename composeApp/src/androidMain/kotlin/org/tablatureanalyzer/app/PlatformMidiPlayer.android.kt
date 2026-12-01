@@ -40,7 +40,7 @@ actual fun PlatformMidiPlayerButton(document: TabDocument, replayEventIndex: Int
     var speedMenu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val callback by rememberUpdatedState(onPlayingEvent)
-    val hasNotes = document.parts.any { part -> part.events.any { it.restDurationUnits == null && it.frets.any { fret -> fret != null } } }
+    val hasNotes = document.parts.any { part -> part.events.any { it.restDurationUnits == null && it.frets.any { fret -> fret != null && fret >= 0 } } }
 
     fun start(range: IntRange?, loop: Boolean, preview: Boolean = false) {
         if (!hasNotes) return
@@ -230,7 +230,7 @@ private object AndroidTabPlayback {
                 val partEvent = part.events.getOrNull(eventIndex) ?: return@flatMap emptyList()
                 if (partEvent.restDurationUnits != null) return@flatMap emptyList()
                 partEvent.frets.mapIndexedNotNull { string, fret ->
-                    if (fret == null) null else {
+                    if (fret == null || fret < 0) null else {
                         val noteDuration = partEvent.durationUnits.getOrNull(string)?.toDouble()?.div(part.divisions.coerceAtLeast(1))
                             ?: partEvent.lengthCodes.getOrNull(string)?.let { durationUnitsForLengthCode(it, part.divisions).toDouble() / part.divisions.coerceAtLeast(1) }
                             ?: 1.0

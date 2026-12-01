@@ -95,6 +95,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
     var selectedString by remember { mutableIntStateOf(-1) }
     var playheadEventIndex by remember { mutableIntStateOf(0) }
     var editMode by remember { mutableStateOf(false) }
+    var selectionClipboard by remember { mutableStateOf<TabNoteClipboard?>(null) }
     var playbackResetRequestId by remember { mutableIntStateOf(0) }
     var selectedPlaybackRange by remember { mutableStateOf<IntRange?>(null) }
     var undoHistory by remember { mutableStateOf(emptyList<TabDocument>()) }
@@ -226,7 +227,11 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                 })
                 OutlinedButton(onClick = { showImport = true }) { Text("Paste") }
                 PlatformSaveProjectButton(TabCodec.encodeInternal(document))
-                PlatformSaveMusicXmlButton(MusicXmlCodec.encode(document))
+                if (document.hasUnplayableNotes()) {
+                    OutlinedButton(onClick = {}, enabled = false) { Text("Fix fret errors before MusicXML") }
+                } else {
+                    PlatformSaveMusicXmlButton(MusicXmlCodec.encode(document))
+                }
             }
             val editorHistoryActions: @Composable () -> Unit = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -378,6 +383,28 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     upcomingNoteZoomEnabled = upcomingNoteZoomEnabled,
                     editMode = editMode,
                     onEditModeChange = { editMode = it },
+                    selectionClipboard = selectionClipboard,
+                    onCopyNotes = { positions -> selectionClipboard = copySelectedNotes(document, positions) },
+                    onCutNotes = { positions ->
+                        selectionClipboard = copySelectedNotes(document, positions)
+                        updateDocument(cutSelectedNotes(document, positions))
+                    },
+                    onPasteNotes = { clipboard, targetEvent ->
+                        val insertionIndex = targetEvent.coerceIn(0, document.events.size)
+                        val pasted = pasteSelectedNotes(document, clipboard, insertionIndex)
+                        if (pasted != document) updateDocument(pasted)
+                        playheadEventIndex = insertionIndex + clipboard.events.size
+                        clipboard.events.flatMapIndexed { offset, event ->
+                            event.frets.mapIndexedNotNull { stringIndex, fret ->
+                                NotePosition(insertionIndex + offset, stringIndex).takeIf { fret != null }
+                            }
+                        }.toSet()
+                    },
+                    onTransposeSelectedNotes = { positions, semitones ->
+                        val result = transposeSelectedNotes(document, positions, semitones)
+                        if (result.applied) updateDocument(result.document)
+                        result.movedSelection
+                    },
                     historyResetRequestId = historyResetRequestId,
                     naming = tabNaming,
                     namingOverride = tabNamingOverride,
@@ -801,6 +828,11 @@ private fun EditorPage(
     upcomingNoteZoomEnabled: Boolean,
     editMode: Boolean,
     onEditModeChange: (Boolean) -> Unit,
+    selectionClipboard: TabNoteClipboard?,
+    onCopyNotes: (Set<NotePosition>) -> Unit,
+    onCutNotes: (Set<NotePosition>) -> Unit,
+    onPasteNotes: (TabNoteClipboard, Int) -> Set<NotePosition>,
+    onTransposeSelectedNotes: (Set<NotePosition>, Int) -> Set<NotePosition>,
     historyResetRequestId: Int,
     naming: ChordNamingSystem,
     namingOverride: ChordNamingSystem?,
@@ -846,6 +878,9 @@ private fun EditorPage(
     val tabSystemMinHeight = if (phoneLayout) 152.dp else 206.dp
     var dragTargetString by remember { mutableIntStateOf(-1) }
     var dragTargetFret by remember { mutableIntStateOf(-1) }
+    var groupDragActive by remember { mutableStateOf(false) }
+    var groupDragFretDelta by remember { mutableIntStateOf(0) }
+    var groupDragStringDelta by remember { mutableIntStateOf(0) }
     var heldNote by remember { mutableStateOf<NotePosition?>(null) }
     var minimumFret by remember { mutableStateOf("0") }
     var maximumFret by remember { mutableStateOf("12") }
@@ -853,17 +888,20 @@ private fun EditorPage(
     var showFretTools by remember { mutableStateOf(false) }
     var groupTransformMessage by remember { mutableStateOf("") }
     var selectedNotes by remember { mutableStateOf(emptySet<NotePosition>()) }
+    var selectMode by remember { mutableStateOf(false) }
     var selectedRestEvent by remember { mutableIntStateOf(-1) }
     var selectedBarEvent by remember { mutableIntStateOf(-1) }
     val selectedNotePositions = selectedNotes.filter { position ->
         document.events.getOrNull(position.eventIndex)?.frets?.getOrNull(position.stringIndex) != null
     }.toSet()
-    val notePositionsToDelete = selectedNotePositions.ifEmpty {
-        if (selectedEvent >= 0 && selectedString >= 0 && document.events.getOrNull(selectedEvent)?.frets?.getOrNull(selectedString) != null) {
+    val unplayableNoteCount = document.unplayableNotePositions().size
+    val noteClipboardCanPaste = selectionClipboard?.let { it.sourcePartId == document.activePart.id && it.stringCount == document.tuning.size } == true
+    val notePositionsToDelete = if (selectedNotePositions.isNotEmpty()) selectedNotePositions else if (selectMode) {
+        emptySet()
+    } else if (selectedEvent >= 0 && selectedString >= 0 && document.events.getOrNull(selectedEvent)?.frets?.getOrNull(selectedString) != null) {
             setOf(NotePosition(selectedEvent, selectedString))
         } else {
             emptySet()
-        }
     }
     val deleteSelectedNotes: () -> Unit = {
         if (editMode && notePositionsToDelete.isNotEmpty()) {
@@ -905,9 +943,13 @@ private fun EditorPage(
         }
     }
     var selectionRect by remember { mutableStateOf<Rect?>(null) }
+    var selectionLasso by remember { mutableStateOf<List<Offset>?>(null) }
     var markerPlacement by remember { mutableStateOf<MarkerPlacement?>(null) }
     LaunchedEffect(editMode) {
-        if (!editMode) markerPlacement = null
+        if (!editMode) {
+            markerPlacement = null
+            selectMode = false
+        }
     }
     var entryFret by remember { mutableIntStateOf(0) }
     var selectedLengthCode by remember { mutableIntStateOf(5) }
@@ -964,6 +1006,18 @@ private fun EditorPage(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (selectedNotePositions.isNotEmpty()) {
+                            OutlinedButton(onClick = { onCopyNotes(selectedNotePositions) }) { Text("Copy") }
+                            OutlinedButton(onClick = {
+                                onCutNotes(selectedNotePositions)
+                                selectedNotes = emptySet()
+                            }) { Text("Cut") }
+                        }
+                        if (noteClipboardCanPaste) {
+                            OutlinedButton(onClick = {
+                                selectedNotes = onPasteNotes(selectionClipboard!!, playheadEventIndex)
+                            }) { Text("Paste notes") }
+                        }
                         OutlinedButton(onClick = {
                             markerPlacement = if (markerPlacement == MarkerPlacement.BAR) null else MarkerPlacement.BAR
                         }) { Text(if (markerPlacement == MarkerPlacement.BAR) "Place bar line…" else "Place bar line") }
@@ -1213,9 +1267,29 @@ private fun EditorPage(
                 },
             ) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
                         EditModeToggle(editMode, onEditModeChange)
                         if (editMode) {
+                        OutlinedButton(onClick = { selectMode = !selectMode }) {
+                            Text(if (selectMode) "Select mode on" else "Select notes")
+                        }
+                        if (selectedNotePositions.isNotEmpty()) {
+                            OutlinedButton(onClick = { onCopyNotes(selectedNotePositions) }) { Text("Copy") }
+                            OutlinedButton(onClick = {
+                                onCutNotes(selectedNotePositions)
+                                selectedNotes = emptySet()
+                            }) { Text("Cut") }
+                        }
+                        if (noteClipboardCanPaste) {
+                            OutlinedButton(onClick = {
+                                selectedNotes = onPasteNotes(selectionClipboard!!, playheadEventIndex)
+                            }) { Text("Paste") }
+                        }
                         OutlinedButton(
                             onClick = deleteSelectedNotes,
                             enabled = notePositionsToDelete.isNotEmpty(),
@@ -1278,11 +1352,15 @@ private fun EditorPage(
                         }
                     }
                     Text(
-                        "Tap a string line to add at the next time slot; tap between notes to insert.",
+                        if (selectMode) "Draw around notes to add them; tap a selected note to remove it."
+                        else "Tap a string line to add at the next time slot; tap between notes to insert.",
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp),
                         color = muted,
                         fontSize = 11.sp
                     )
+                    if (unplayableNoteCount > 0) {
+                        Text("$unplayableNoteCount invalid fret${if (unplayableNoteCount == 1) "" else "s"}: correct before playback or MusicXML export.", color = error, fontSize = 11.sp)
+                    }
                     } else {
                         Text("Turn on Edit mode to add, move, or change notes.", Modifier.padding(horizontal = 4.dp), color = muted, fontSize = 11.sp)
                     }
@@ -1452,7 +1530,7 @@ private fun EditorPage(
                                         true
                                     } else false
                                 }
-                                .pointerInput(document, columnsPerSystem, editMode, markerPlacement, selectedLengthCode, selectedRestEvent, entryFret, phoneLayout) {
+                                .pointerInput(document, columnsPerSystem, editMode, markerPlacement, selectedLengthCode, selectedRestEvent, entryFret, phoneLayout, selectMode, selectedNotes) {
                                     awaitEachGesture {
                                         var downEvent = awaitPointerEvent()
                                         while (downEvent.changes.none { it.pressed }) downEvent = awaitPointerEvent()
@@ -1597,14 +1675,37 @@ private fun EditorPage(
                                         }
                                         heldNote = NotePosition(startEvent, startString).takeIf { hasNote }
                                         var draggingNote = false
+                                        var draggingSelection = false
                                         var selectingRectangle = false
+                                        var selectingLasso = false
                                         var scrollingStaff = false
                                         var rectangleEnd = down.position
+                                        val lassoPoints = mutableListOf(down.position)
                                         var noteDragDelta = Offset.Zero
+                                        fun updateGroupDragPreview(delta: Offset) {
+                                            groupDragFretDelta = if (kotlin.math.abs(delta.x) > kotlin.math.abs(delta.y)) {
+                                                (delta.x / 20.dp.toPx()).roundToInt()
+                                            } else 0
+                                            groupDragStringDelta = if (kotlin.math.abs(delta.y) >= kotlin.math.abs(delta.x)) {
+                                                (delta.y / tabStringGap.toPx()).roundToInt()
+                                            } else 0
+                                        }
                                         val pastSlop = awaitTouchSlopOrCancellation(down.id) { change, _ ->
                                             val delta = change.position - down.position
-                                            if (phoneLayout && !hasNote && kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) {
+                                            if (phoneLayout && !selectMode && !hasNote && kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) {
                                                 scrollingStaff = true
+                                            } else if (hasNote && editMode && selectedNotes.size > 1 && NotePosition(startEvent, startString) in selectedNotes) {
+                                                draggingSelection = true
+                                                groupDragActive = true
+                                                onSelect(startEvent, startString)
+                                                noteDragDelta = delta
+                                                updateGroupDragPreview(delta)
+                                                change.consume()
+                                            } else if (phoneLayout && selectMode) {
+                                                selectingLasso = true
+                                                lassoPoints += change.position
+                                                selectionLasso = lassoPoints.toList()
+                                                change.consume()
                                             } else if (hasNote && editMode) {
                                                 draggingNote = true
                                                 onSelect(startEvent, startString)
@@ -1629,7 +1730,7 @@ private fun EditorPage(
                                                 change.consume()
                                             } else if (hasNote && phoneLayout) {
                                                 scrollingStaff = kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)
-                                            } else if (!hasNote) {
+                                            } else if (!hasNote && !phoneLayout) {
                                                 selectingRectangle = true
                                                 selectionRect = Rect(
                                                     minOf(down.position.x, change.position.x), minOf(down.position.y, change.position.y),
@@ -1640,7 +1741,12 @@ private fun EditorPage(
                                         }
                                         if (scrollingStaff) return@awaitEachGesture
                                         if (pastSlop == null) {
-                                            if (editMode && !hasNote) {
+                                            if (phoneLayout && selectMode && hasNote) {
+                                                val tapped = NotePosition(startEvent, startString)
+                                                selectedNotes = if (tapped in selectedNotes) selectedNotes - tapped else selectedNotes + tapped
+                                                selectedBarEvent = -1
+                                                onSelect(startEvent, startString)
+                                            } else if (editMode && !selectMode && !hasNote) {
                                                 onAdd(startEvent, startString, entryFret, selectedLengthCode, insertAtNewEvent)
                                                 selectedNotes = setOf(NotePosition(startEvent, startString))
                                                 selectedRestEvent = -1
@@ -1648,13 +1754,28 @@ private fun EditorPage(
                                             } else if (hasNote && !draggingNote) {
                                                 selectedBarEvent = -1
                                                 onSelect(startEvent, startString)
-                                                selectedNotes = setOf(NotePosition(startEvent, startString))
+                                                val tapped = NotePosition(startEvent, startString)
+                                                selectedNotes = setOf(tapped)
                                                 editorFocusRequester.requestFocus()
                                             } else {
                                                 selectedBarEvent = -1
                                                 onSelect(-1, -1)
                                                 selectedNotes = emptySet()
                                             }
+                                        } else if (draggingSelection && editMode) {
+                                            drag(down.id) { change ->
+                                                noteDragDelta = change.position - down.position
+                                                updateGroupDragPreview(noteDragDelta)
+                                                change.consume()
+                                            }
+                                            if (groupDragFretDelta != 0) {
+                                                selectedNotes = onTransposeSelectedNotes(selectedNotes, groupDragFretDelta)
+                                            } else if (groupDragStringDelta != 0) {
+                                                selectedNotes = onMoveDirection(selectedNotes, groupDragStringDelta)
+                                            }
+                                            groupDragActive = false
+                                            groupDragFretDelta = 0
+                                            groupDragStringDelta = 0
                                         } else if (draggingNote && editMode) {
                                             drag(down.id) { change ->
                                                 noteDragDelta = change.position - down.position
@@ -1689,6 +1810,32 @@ private fun EditorPage(
                                             }
                                             dragTargetString = -1
                                             dragTargetFret = -1
+                                        } else if (selectingLasso) {
+                                            drag(down.id) { change ->
+                                                val point = change.position
+                                                val lastPoint = lassoPoints.lastOrNull()
+                                                if (lastPoint == null || (point - lastPoint).getDistance() >= 6.dp.toPx()) {
+                                                    lassoPoints += point
+                                                    selectionLasso = lassoPoints.toList()
+                                                }
+                                                change.consume()
+                                            }
+                                            if (lassoPoints.size >= 3) {
+                                                val added = document.events.flatMapIndexed { eventIndex, event ->
+                                                    if (event.restDurationUnits != null) return@flatMapIndexed emptyList()
+                                                    val eventSystem = eventIndex / columnsPerSystem
+                                                    val local = eventIndex % columnsPerSystem
+                                                    val x = leftPx + colGapPx * (local + 1)
+                                                    event.frets.mapIndexedNotNull { stringIndex, fret ->
+                                                        if (fret == null) null else {
+                                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + tabStringGap.toPx() * stringIndex
+                                                            NotePosition(eventIndex, stringIndex).takeIf { pointInPolygon(Offset(x, y), lassoPoints) }
+                                                        }
+                                                    }
+                                                }.toSet()
+                                                selectedNotes = selectedNotes + added
+                                            }
+                                            selectionLasso = null
                                         } else if (selectingRectangle) {
                                             drag(down.id) { change ->
                                                 rectangleEnd = change.position
@@ -1712,7 +1859,7 @@ private fun EditorPage(
                                                         }
                                                     }
                                                 }.toSet()
-                                                selectedNotes = selectedNotes + added
+                                                selectedNotes = added
                                             }
                                             selectionRect = null
                                         }
@@ -1798,13 +1945,21 @@ private fun EditorPage(
                                         if (fret != null) {
                                             val y = top + 26.dp.toPx() + rowGap * s
                                             val selected = NotePosition(i, s) in selectedNotes
+                                            val groupPreview = groupDragActive && selected
+                                            val groupTargetString = (s + groupDragStringDelta).takeIf { it in document.tuning.indices } ?: s
+                                            val groupTargetFret = when {
+                                                !groupPreview -> fret
+                                                groupDragFretDelta != 0 -> fret + groupDragFretDelta
+                                                groupDragStringDelta != 0 -> fret + document.tuning[s] - document.tuning[groupTargetString]
+                                                else -> fret
+                                            }
                                             val chosen = i == selectedEvent && s == selectedString
                                             val dropTarget = i == selectedEvent && s == dragTargetString && dragTargetString != selectedString
                                             val fretPreview = chosen && dragTargetString == selectedString && dragTargetFret >= 0
                                             val verticalMovePreview = chosen && dragTargetString in document.tuning.indices && dragTargetString != s
                                             val action = event.actions.getOrNull(s)
                                             // The notehead circle already delimits the fret; do not add notation parentheses.
-                                            val noteLabel = (if (fretPreview) dragTargetFret else fret).toString()
+                                            val noteLabel = (if (fretPreview) dragTargetFret else if (groupPreview) groupTargetFret else fret).toString()
                                             val isPlaying = playingEventIndex == i
                                             val isNextToPlay = upcomingNoteZoomEnabled && nextPlaybackEventIndex == i
                                             val normalRadius = 14.dp.toPx()
@@ -1813,7 +1968,9 @@ private fun EditorPage(
                                                 isNextToPlay -> (18f + anticipationGlow.value * 10f).dp.toPx()
                                                 else -> normalRadius
                                             }
+                                            val invalidFret = fret !in 0..36
                                             val noteFill = when {
+                                                invalidFret -> error
                                                 isPlaying -> highlight
                                                 isNextToPlay -> selection
                                                 fretPreview || selected -> selection
@@ -1822,10 +1979,11 @@ private fun EditorPage(
                                                 else -> surfaceRaised
                                             }
                                             val noteOutline = when {
+                                                invalidFret -> error
                                                 isPlaying || isNextToPlay || fretPreview || selected || dropTarget || chosen -> highlight
                                                 else -> line
                                             }
-                                            val originAlpha = if (verticalMovePreview) 0.30f else 1f
+                                            val originAlpha = if (verticalMovePreview || groupPreview) 0.30f else 1f
                                             if (isPlaying) {
                                                 drawCircle(highlight.copy(alpha = 0.32f), radius = radius + 9.dp.toPx(), center = Offset(x, y))
                                             } else if (isNextToPlay) {
@@ -1854,6 +2012,15 @@ private fun EditorPage(
                                                 drawCircle(green, radius = radius, center = Offset(x, previewY), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f))
                                                 val previewLabel = dragTargetFret.toString()
                                                 drawText(textMeasurer, previewLabel, Offset(x - if (previewLabel.length > 2) 11.dp.toPx() else 5.dp.toPx(), previewY - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 11.sp, fontWeight = FontWeight.Bold))
+                                            }
+                                            if (groupPreview && (groupDragFretDelta != 0 || groupDragStringDelta != 0)) {
+                                                val previewY = top + 26.dp.toPx() + rowGap * groupTargetString
+                                                val targetIsSelected = NotePosition(i, groupTargetString) in selectedNotes
+                                                val targetAvailable = event.frets.getOrNull(groupTargetString) == null || targetIsSelected
+                                                val previewColor = if (groupTargetFret !in 0..36 || !targetAvailable) error else selection
+                                                drawCircle(previewColor.copy(alpha = 0.94f), radius = radius, center = Offset(x, previewY))
+                                                drawCircle(previewColor, radius = radius, center = Offset(x, previewY), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f))
+                                                drawText(textMeasurer, groupTargetFret.toString(), Offset(x - 10.dp.toPx(), previewY - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 11.sp, fontWeight = FontWeight.Bold))
                                             }
                                             if (heldNote == NotePosition(i, s)) {
                                                 drawMoveArrows(Offset(x, y), radius, green)
@@ -1904,6 +2071,12 @@ private fun EditorPage(
                                     drawRect(green.copy(alpha = 0.20f), Offset(rect.left, rect.top), androidx.compose.ui.geometry.Size(rect.width, rect.height))
                                     drawRect(green, Offset(rect.left, rect.top), androidx.compose.ui.geometry.Size(rect.width, rect.height), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f))
                                 }
+                                selectionLasso?.takeIf { it.size > 1 }?.let { points ->
+                                    points.zipWithNext().forEach { (start, end) ->
+                                        drawLine(green, start, end, strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                    }
+                                    drawLine(green, points.last(), points.first(), strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                }
                             }
                         }
                     }
@@ -1923,6 +2096,16 @@ private fun EditorPage(
             ) {
                 EditModeToggle(editMode, onEditModeChange)
                 if (editMode) {
+                OutlinedButton(onClick = { selectMode = !selectMode }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                    Text(if (selectMode) "Select on" else "Select notes")
+                }
+                if (selectedNotePositions.isNotEmpty()) {
+                    OutlinedButton(onClick = { onCopyNotes(selectedNotePositions) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Copy") }
+                    OutlinedButton(onClick = { onCutNotes(selectedNotePositions); selectedNotes = emptySet() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Cut") }
+                }
+                if (noteClipboardCanPaste) {
+                    OutlinedButton(onClick = { selectedNotes = onPasteNotes(selectionClipboard!!, playheadEventIndex) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Paste") }
+                }
                 OutlinedButton(onClick = deleteSelectedNotes, enabled = notePositionsToDelete.isNotEmpty(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
                     Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete")
                 }
@@ -2027,6 +2210,21 @@ private fun EditModeToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit)
         Text("Edit mode", fontSize = 13.sp, color = ink)
         Switch(checked = checked, onCheckedChange = null)
     }
+}
+
+private fun pointInPolygon(point: Offset, polygon: List<Offset>): Boolean {
+    if (polygon.size < 3) return false
+    var inside = false
+    var previous = polygon.last()
+    for (current in polygon) {
+        val crossesScanline = (current.y > point.y) != (previous.y > point.y)
+        if (crossesScanline) {
+            val crossingX = (previous.x - current.x) * (point.y - current.y) / (previous.y - current.y) + current.x
+            if (point.x < crossingX) inside = !inside
+        }
+        previous = current
+    }
+    return inside
 }
 
 @Composable

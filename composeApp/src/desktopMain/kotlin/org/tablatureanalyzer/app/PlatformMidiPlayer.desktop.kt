@@ -202,7 +202,7 @@ private enum class PlaybackState { STOPPED, PLAYING, PAUSED }
 private enum class PlaybackKind { FULL_TAB, PREVIEW, SELECTION_LOOP }
 
 private fun selectedNoteContextRange(document: TabDocument, selectedEvent: Int): IntRange? {
-    val noteEvents = document.events.indices.filter { document.events[it].restDurationUnits == null && document.events[it].frets.any { fret -> fret != null } }
+    val noteEvents = document.events.indices.filter { document.events[it].restDurationUnits == null && document.events[it].frets.any { fret -> fret != null && fret >= 0 } }
     if (noteEvents.isEmpty()) return null
     val selectedPosition = noteEvents.indexOfFirst { it >= selectedEvent }
         .let { if (it < 0) noteEvents.lastIndex else it }
@@ -277,6 +277,7 @@ private object DesktopMidiPlayback {
                     if (event.restDurationUnits != null) return@forEach
                     event.frets.indices.forEach { string ->
                         val fret = event.frets[string] ?: return@forEach
+                        if (fret < 0) return@forEach
                         val midiPitch = part.tuning.getOrNull(string)?.plus(fret)?.coerceIn(0, 127) ?: return@forEach
                         val units = event.durationUnits.getOrNull(string)
                             ?: event.lengthCodes.getOrNull(string)?.let(::legacyDurationUnits)
