@@ -1,16 +1,23 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.dsl.AotMode
 
 plugins {
     id("org.jetbrains.kotlin.multiplatform")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.compose")
     id("org.jetbrains.compose.hot-reload")
-    id("com.android.library")
+    id("com.android.kotlin.multiplatform.library")
 }
 
 @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
 kotlin {
-    androidTarget()
+    android {
+        namespace = "org.tablatureanalyzer.shared"
+        compileSdk {
+            version = release(37) { minorApiLevel = 1 }
+        }
+        minSdk = 24
+    }
     jvm("desktop")
     sourceSets {
         commonMain.dependencies {
@@ -27,15 +34,14 @@ kotlin {
     }
 }
 
-android {
-    namespace = "org.tablatureanalyzer.shared"
-    compileSdk = 35
-    defaultConfig { minSdk = 24 }
-}
-
 compose.desktop {
     application {
         mainClass = "org.tablatureanalyzer.app.MainKt"
+        javaHome = System.getenv("COMPOSE_AOT_JDK_HOME") ?: System.getProperty("java.home")
+
+        buildTypes.release.aot {
+            mode = AotMode.AotPrebuild
+        }
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)

@@ -1,12 +1,13 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "org.tablatureanalyzer.android"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     defaultConfig {
         applicationId = "org.tablatureanalyzer"
         minSdk = 24
@@ -25,10 +26,10 @@ android {
 dependencies {
     implementation(project(":composeApp"))
     implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.compose.material3:material3:1.3.2")
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.8.2")
+    implementation("androidx.compose.material3:material3:1.5.0")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.10.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    debugImplementation("androidx.compose.ui:ui-test-manifest:1.8.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.10.0")
 }
