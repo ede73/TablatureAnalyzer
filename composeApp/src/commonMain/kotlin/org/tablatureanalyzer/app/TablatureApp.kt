@@ -1433,39 +1433,44 @@ private fun EditorPage(
                     if (document.events.isEmpty()) {
                         Canvas(
                                 Modifier.fillMaxWidth().height(maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1))).background(paper, RoundedCornerShape(12.dp))
-                                    .pointerInput(editMode, markerPlacement, selectedLengthCode, entryFret, document.tuning) {
+                                    .pointerInput(editMode, selectMode, markerPlacement, selectedLengthCode, entryFret, document.tuning) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
                                             val string = ((down.position.y - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                             val left = 38.dp.toPx()
                                             val columnGap = 62.dp.toPx()
                                             val event = (((down.position.x - left) / columnGap).roundToInt() - 1).coerceAtLeast(0)
-                                            onSetPlaybackStart(event)
-                                            when (markerPlacement) {
-                                                MarkerPlacement.BAR -> {
-                                                    onAddBar(event)
-                                                    selectedBarEvent = event
-                                                    selectedNotes = emptySet()
-                                                    markerPlacement = null
-                                                }
-                                                MarkerPlacement.REPEAT_START -> {
-                                                    onAddRepeatStart(event)
-                                                    selectedBarEvent = event
-                                                    selectedNotes = emptySet()
-                                                    markerPlacement = null
-                                                }
-                                                MarkerPlacement.REPEAT_END -> {
-                                                    onAddRepeatEnd(event)
-                                                    selectedBarEvent = event
-                                                    selectedNotes = emptySet()
-                                                    markerPlacement = null
-                                                }
-                                                null -> if (editMode) {
-                                                    onAdd(event, string, entryFret, selectedLengthCode, false)
-                                                    selectedBarEvent = -1
-                                                } else {
-                                                    selectedBarEvent = -1
-                                                    onSelect(-1, -1)
+                                            val pastSlop = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                                            if (pastSlop == null) {
+                                                onSetPlaybackStart(event)
+                                                when (markerPlacement) {
+                                                    MarkerPlacement.BAR -> {
+                                                        onAddBar(event)
+                                                        selectedBarEvent = event
+                                                        selectedNotes = emptySet()
+                                                        markerPlacement = null
+                                                    }
+                                                    MarkerPlacement.REPEAT_START -> {
+                                                        onAddRepeatStart(event)
+                                                        selectedBarEvent = event
+                                                        selectedNotes = emptySet()
+                                                        markerPlacement = null
+                                                    }
+                                                    MarkerPlacement.REPEAT_END -> {
+                                                        onAddRepeatEnd(event)
+                                                        selectedBarEvent = event
+                                                        selectedNotes = emptySet()
+                                                        markerPlacement = null
+                                                    }
+                                                    null -> {
+                                                        selectedBarEvent = -1
+                                                        if (editMode && !selectMode) {
+                                                            onAdd(event, string, entryFret, selectedLengthCode, false)
+                                                        } else if (!editMode) {
+                                                            selectedNotes = emptySet()
+                                                            onSelect(-1, -1)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
