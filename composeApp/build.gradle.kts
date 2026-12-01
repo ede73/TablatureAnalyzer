@@ -43,6 +43,7 @@ compose.desktop {
             packageVersion = "1.0.0"
             vendor = "ede73"
             macOS {
+                iconFile.set(project.file("src/desktopMain/resources/TablatureAnalyzer.icns"))
                 entitlementsFile.set(project.file("macos/entitlements.plist"))
                 infoPlist {
                     extraKeysRawXml = """
