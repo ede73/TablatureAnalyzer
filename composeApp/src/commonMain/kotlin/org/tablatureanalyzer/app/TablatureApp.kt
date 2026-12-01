@@ -94,6 +94,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
     var selectedEvent by remember { mutableIntStateOf(-1) }
     var selectedString by remember { mutableIntStateOf(-1) }
     var playheadEventIndex by remember { mutableIntStateOf(0) }
+    var editMode by remember { mutableStateOf(false) }
     var playbackResetRequestId by remember { mutableIntStateOf(0) }
     var selectedPlaybackRange by remember { mutableStateOf<IntRange?>(null) }
     var undoHistory by remember { mutableStateOf(emptyList<TabDocument>()) }
@@ -151,6 +152,9 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
         if (tempoInput.toIntOrNull() != storedTempo) tempoInput = storedTempo.toString()
     }
     var page by remember { mutableIntStateOf(0) }
+    LaunchedEffect(page) {
+        if (page != 0) editMode = false
+    }
     PlatformAudioTestControl { page = it }
     var defaultNaming by remember {
         mutableStateOf(ChordNamingSystem.values().firstOrNull { it.name == PlatformPreferences.get("defaultNaming") } ?: ChordNamingSystem.US)
@@ -226,8 +230,8 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
             }
             val editorHistoryActions: @Composable () -> Unit = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = ::undoDocument, enabled = undoHistory.isNotEmpty()) { Text("↶ Undo") }
-                    OutlinedButton(onClick = ::redoDocument, enabled = redoHistory.isNotEmpty()) { Text("↷ Redo") }
+                    OutlinedButton(onClick = ::undoDocument, enabled = editMode && undoHistory.isNotEmpty()) { Text("↶ Undo") }
+                    OutlinedButton(onClick = ::redoDocument, enabled = editMode && redoHistory.isNotEmpty()) { Text("↷ Redo") }
                 }
             }
             val editorHeader: @Composable () -> Unit = {
@@ -240,8 +244,8 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         editorFileActions()
-                        OutlinedButton(onClick = ::undoDocument, enabled = undoHistory.isNotEmpty()) { Text("↶ Undo") }
-                        OutlinedButton(onClick = ::redoDocument, enabled = redoHistory.isNotEmpty()) { Text("↷ Redo") }
+                        OutlinedButton(onClick = ::undoDocument, enabled = editMode && undoHistory.isNotEmpty()) { Text("↶ Undo") }
+                        OutlinedButton(onClick = ::redoDocument, enabled = editMode && redoHistory.isNotEmpty()) { Text("↷ Redo") }
                         OutlinedTextField(
                             value = tempoInput,
                             onValueChange = { value ->
@@ -251,6 +255,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                                 }
                             },
                             modifier = Modifier.width(90.dp),
+                            enabled = editMode,
                             label = { Text("BPM") },
                             singleLine = true
                         )
@@ -335,9 +340,9 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                 .onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown || (!event.isMetaPressed && !event.isCtrlPressed)) false
                     else when {
-                        event.key == Key.Z && event.isShiftPressed && redoHistory.isNotEmpty() -> { redoDocument(); true }
-                        event.key == Key.Z && !event.isShiftPressed && undoHistory.isNotEmpty() -> { undoDocument(); true }
-                        event.key == Key.Y && redoHistory.isNotEmpty() -> { redoDocument(); true }
+                        editMode && event.key == Key.Z && event.isShiftPressed && redoHistory.isNotEmpty() -> { redoDocument(); true }
+                        editMode && event.key == Key.Z && !event.isShiftPressed && undoHistory.isNotEmpty() -> { undoDocument(); true }
+                        editMode && event.key == Key.Y && redoHistory.isNotEmpty() -> { redoDocument(); true }
                         else -> false
                     }
                 }
@@ -371,6 +376,8 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     playingEventIndex = playingEventIndex,
                     playheadEventIndex = playheadEventIndex,
                     upcomingNoteZoomEnabled = upcomingNoteZoomEnabled,
+                    editMode = editMode,
+                    onEditModeChange = { editMode = it },
                     historyResetRequestId = historyResetRequestId,
                     naming = tabNaming,
                     namingOverride = tabNamingOverride,
@@ -792,6 +799,8 @@ private fun EditorPage(
     playingEventIndex: Int,
     playheadEventIndex: Int,
     upcomingNoteZoomEnabled: Boolean,
+    editMode: Boolean,
+    onEditModeChange: (Boolean) -> Unit,
     historyResetRequestId: Int,
     naming: ChordNamingSystem,
     namingOverride: ChordNamingSystem?,
@@ -857,7 +866,7 @@ private fun EditorPage(
         }
     }
     val deleteSelectedNotes: () -> Unit = {
-        if (notePositionsToDelete.isNotEmpty()) {
+        if (editMode && notePositionsToDelete.isNotEmpty()) {
             onDeleteNotes(notePositionsToDelete)
             selectedNotes = emptySet()
             selectedRestEvent = -1
@@ -897,7 +906,9 @@ private fun EditorPage(
     }
     var selectionRect by remember { mutableStateOf<Rect?>(null) }
     var markerPlacement by remember { mutableStateOf<MarkerPlacement?>(null) }
-    var addNoteMode by remember { mutableStateOf(false) }
+    LaunchedEffect(editMode) {
+        if (!editMode) markerPlacement = null
+    }
     var entryFret by remember { mutableIntStateOf(0) }
     var selectedLengthCode by remember { mutableIntStateOf(5) }
     var showLengthMenu by remember { mutableStateOf(false) }
@@ -943,8 +954,9 @@ private fun EditorPage(
         groupTransformMessage = result.message
         if (result.applied) selectedNotes = result.movedSelection
     }
-    val editorActions: @Composable () -> Unit = {
-        Spacer(Modifier.height(12.dp))
+    val editorActionButtons: @Composable () -> Unit = {
+        if (editMode) {
+                    Spacer(Modifier.height(12.dp))
                     val movable = selectedEvent >= 0 && selectedString >= 0 && document.events.getOrNull(selectedEvent)?.frets?.getOrNull(selectedString) != null
                     FlowRow(
                         Modifier.fillMaxWidth(),
@@ -952,25 +964,14 @@ private fun EditorPage(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (!phoneLayout) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioOption("Allow adding notes", addNoteMode, onClick = {
-                                    addNoteMode = !addNoteMode
-                                    if (addNoteMode) markerPlacement = null
-                                })
-                            }
-                        }
                         OutlinedButton(onClick = {
                             markerPlacement = if (markerPlacement == MarkerPlacement.BAR) null else MarkerPlacement.BAR
-                            addNoteMode = false
                         }) { Text(if (markerPlacement == MarkerPlacement.BAR) "Place bar line…" else "Place bar line") }
                         OutlinedButton(onClick = {
                             markerPlacement = if (markerPlacement == MarkerPlacement.REPEAT_START) null else MarkerPlacement.REPEAT_START
-                            addNoteMode = false
                         }) { Text(if (markerPlacement == MarkerPlacement.REPEAT_START) "Place repeat start…" else "Repeat start") }
                         OutlinedButton(onClick = {
                             markerPlacement = if (markerPlacement == MarkerPlacement.REPEAT_END) null else MarkerPlacement.REPEAT_END
-                            addNoteMode = false
                         }) { Text(if (markerPlacement == MarkerPlacement.REPEAT_END) "Place repeat end…" else "Repeat end") }
                         document.events.getOrNull(selectedBarEvent)?.takeIf { it.repeatEndAfter }?.let { repeatEvent ->
                             RepeatCountDragControl(repeatEvent.repeatCount) { delta -> onAdjustRepeatCount(selectedBarEvent, delta) }
@@ -1005,6 +1006,7 @@ private fun EditorPage(
                                         onSelect(-1, -1)
                                     }
                                 }
+        }
                             }
                         }
                         if (!phoneLayout) {
@@ -1131,6 +1133,10 @@ private fun EditorPage(
             }
         }
     }
+    val editorActions: @Composable () -> Unit = {
+        EditModeToggle(editMode, onEditModeChange)
+        editorActionButtons()
+    }
     ModalNavigationDrawer(
         drawerState = mobileControlsDrawer,
         gesturesEnabled = phoneLayout && !phoneLandscape,
@@ -1179,13 +1185,13 @@ private fun EditorPage(
         }
             PhoneCollapsibleControlSection(
                 title = "Note entry",
-                summary = "Add notes ${if (addNoteMode) "On" else "Off"} · Fret $entryFret · ${legacyLengthLabel(selectedLengthCode)}" +
+                summary = "Edit mode ${if (editMode) "On" else "Off"} · Fret $entryFret · ${legacyLengthLabel(selectedLengthCode)}" +
                     notePositionsToDelete.takeIf { it.isNotEmpty() }?.let { " · ${it.size} selected" }.orEmpty(),
                 preferenceKey = "phoneTabNoteControlsExpanded",
                 trailingContent = {
                     TextButton(
                         onClick = deleteSelectedNotes,
-                        enabled = notePositionsToDelete.isNotEmpty(),
+                        enabled = editMode && notePositionsToDelete.isNotEmpty(),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                         modifier = Modifier.semantics {
                             contentDescription = when (notePositionsToDelete.size) {
@@ -1208,10 +1214,8 @@ private fun EditorPage(
             ) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AddNotesToggle(addNoteMode) { enabled ->
-                            addNoteMode = enabled
-                            if (enabled) markerPlacement = null
-                        }
+                        EditModeToggle(editMode, onEditModeChange)
+                        if (editMode) {
                         OutlinedButton(
                             onClick = deleteSelectedNotes,
                             enabled = notePositionsToDelete.isNotEmpty(),
@@ -1225,6 +1229,8 @@ private fun EditorPage(
                             }
                         ) { Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete selected") }
                     }
+                    }
+                    if (editMode) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         OutlinedButton(
                             onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) },
@@ -1272,11 +1278,14 @@ private fun EditorPage(
                         }
                     }
                     Text(
-                        if (addNoteMode) "Tap a string line to add at the next time slot; tap between notes to insert." else "Select a note, then use Delete note.",
+                        "Tap a string line to add at the next time slot; tap between notes to insert.",
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp),
                         color = muted,
                         fontSize = 11.sp
                     )
+                    } else {
+                        Text("Turn on Edit mode to add, move, or change notes.", Modifier.padding(horizontal = 4.dp), color = muted, fontSize = 11.sp)
+                    }
                 }
             }
             PhoneCollapsibleControlSection(
@@ -1285,8 +1294,8 @@ private fun EditorPage(
                 preferenceKey = "phoneTabEditingControlsExpandedPortrait",
                 initiallyExpanded = true,
                 content = {
-                    if (tabletLayout) historyActions()
-                    editorActions()
+                    if (tabletLayout && editMode) historyActions()
+                    editorActionButtons()
                 }
             )
             PhoneCollapsibleControlSection(
@@ -1346,7 +1355,7 @@ private fun EditorPage(
                     if (document.events.isEmpty()) {
                         Canvas(
                                 Modifier.fillMaxWidth().height(maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1))).background(paper, RoundedCornerShape(12.dp))
-                                    .pointerInput(addNoteMode, markerPlacement, selectedLengthCode, entryFret, document.tuning) {
+                                    .pointerInput(editMode, markerPlacement, selectedLengthCode, entryFret, document.tuning) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
                                             val string = ((down.position.y - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
@@ -1373,7 +1382,7 @@ private fun EditorPage(
                                                     selectedNotes = emptySet()
                                                     markerPlacement = null
                                                 }
-                                                null -> if (addNoteMode) {
+                                                null -> if (editMode) {
                                                     onAdd(event, string, entryFret, selectedLengthCode, false)
                                                     selectedBarEvent = -1
                                                 } else {
@@ -1402,7 +1411,8 @@ private fun EditorPage(
                             val colGapPx = with(density) { 62.dp.toPx() }
                             val leftPx = with(density) { 38.dp.toPx() }
                             val columnsPerSystem = ((constraints.maxWidth.toFloat() - leftPx - with(density) { 8.dp.toPx() }) / colGapPx).toInt().coerceAtLeast(1)
-                            val systems = ((document.events.size + columnsPerSystem - 1) / columnsPerSystem).coerceAtLeast(1)
+                            val scoreSystems = ((document.events.size + columnsPerSystem - 1) / columnsPerSystem).coerceAtLeast(1)
+                            val systems = scoreSystems + if (editMode) 1 else 0
                             val systemHeight = maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1))
                             LaunchedEffect(playingEventIndex, columnsPerSystem, systemHeight) {
                                 val activeSystem = if (playingEventIndex < 0) -1 else (playingEventIndex / columnsPerSystem).coerceIn(0, systems - 1)
@@ -1436,13 +1446,13 @@ private fun EditorPage(
                                         Key.Eight, Key.NumPad8 -> 7
                                         else -> null
                                     } else null
-                                    if (code != null && selectedNotes.isNotEmpty()) {
+                                    if (editMode && code != null && selectedNotes.isNotEmpty()) {
                                         selectedLengthCode = code
                                         onSetLength(selectedNotes, code)
                                         true
                                     } else false
                                 }
-                                .pointerInput(document, columnsPerSystem, addNoteMode, markerPlacement, selectedLengthCode, selectedRestEvent, entryFret, phoneLayout) {
+                                .pointerInput(document, columnsPerSystem, editMode, markerPlacement, selectedLengthCode, selectedRestEvent, entryFret, phoneLayout) {
                                     awaitEachGesture {
                                         var downEvent = awaitPointerEvent()
                                         while (downEvent.changes.none { it.pressed }) downEvent = awaitPointerEvent()
@@ -1453,16 +1463,16 @@ private fun EditorPage(
                                         val slotPosition = (down.position.x - leftPx) / colGapPx
                                         val nearestEvent = slotPosition.roundToInt() - 1
                                         val nearestCenterX = leftPx + colGapPx * (nearestEvent + 1)
-                                        val insertAtNewEvent = addNoteMode && document.events.isNotEmpty() &&
+                                        val insertAtNewEvent = editMode && document.events.isNotEmpty() &&
                                             kotlin.math.abs(down.position.x - nearestCenterX) > colGapPx * 0.28f
                                         val startEvent = when {
                                             insertAtNewEvent -> (system * columnsPerSystem + slotPosition.toInt()).coerceIn(0, document.events.size)
-                                            addNoteMode || markerPlacement != null -> rawEvent.coerceAtLeast(0)
+                                            editMode || markerPlacement != null -> rawEvent.coerceAtLeast(0)
                                             else -> rawEvent.coerceIn(0, document.events.lastIndex.coerceAtLeast(0))
                                         }
                                         val localY = down.position.y - system * systemHeight.toPx()
                                         val startString = ((localY - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
-                                        if (downEvent.buttons.isSecondaryPressed) {
+                                        if (editMode && downEvent.buttons.isSecondaryPressed) {
                                             val hit = nearestNoteAt(document, down.position, systemHeight.toPx(), leftPx, colGapPx, columnsPerSystem, 26.dp.toPx(), tabStringGap.toPx(), 22.dp.toPx())
                                             if (hit != null) {
                                                 selectedBarEvent = -1
@@ -1497,7 +1507,7 @@ private fun EditorPage(
                                         }
                                         editorFocusRequester.requestFocus()
                                         onSetPlaybackStart(startEvent)
-                                        markerPlacement?.let { placement ->
+                                        if (editMode) markerPlacement?.let { placement ->
                                             when (placement) {
                                                 MarkerPlacement.BAR -> onAddBar(startEvent)
                                                 MarkerPlacement.REPEAT_START -> onAddRepeatStart(startEvent)
@@ -1532,7 +1542,7 @@ private fun EditorPage(
                                             return@awaitEachGesture
                                         }
                                         selectedRestEvent = -1
-                                        val clickedRepeatStart = document.events.indices.firstOrNull { eventIndex ->
+                                        val clickedRepeatStart = if (editMode) document.events.indices.firstOrNull { eventIndex ->
                                             val event = document.events[eventIndex]
                                             if (!event.repeatStartBefore) false else {
                                                 val local = eventIndex % columnsPerSystem
@@ -1541,8 +1551,8 @@ private fun EditorPage(
                                                 val lineBottom = minOf(214.dp.toPx(), systemHeight.toPx() - 4.dp.toPx())
                                                 kotlin.math.abs(down.position.x - x) <= 12.dp.toPx() && localClickY in 8.dp.toPx()..lineBottom
                                             }
-                                        }
-                                        val clickedBar = clickedRepeatStart ?: document.events.indices.firstOrNull { eventIndex ->
+                                        } else null
+                                        val clickedBar = clickedRepeatStart ?: if (editMode) document.events.indices.firstOrNull { eventIndex ->
                                             val event = document.events[eventIndex]
                                             val eventSystem = eventIndex / columnsPerSystem
                                             val local = eventIndex % columnsPerSystem
@@ -1552,7 +1562,7 @@ private fun EditorPage(
                                             val withinLine = localClickY in 8.dp.toPx()..lineBottom
                                             val onEnd = (event.barAfter || event.repeatEndAfter) && kotlin.math.abs(down.position.x - (x + colGapPx / 2)) <= 12.dp.toPx()
                                             withinLine && onEnd
-                                        }
+                                        } else null
                                         if (clickedBar != null) {
                                             if (selectedBarEvent == clickedBar) {
                                                 selectedBarEvent = -1
@@ -1595,7 +1605,7 @@ private fun EditorPage(
                                             val delta = change.position - down.position
                                             if (phoneLayout && !hasNote && kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) {
                                                 scrollingStaff = true
-                                            } else if (hasNote) {
+                                            } else if (hasNote && editMode) {
                                                 draggingNote = true
                                                 onSelect(startEvent, startString)
                                                 // The first movement that crosses touch slop may also be the
@@ -1617,7 +1627,9 @@ private fun EditorPage(
                                                 }
                                                 auditionFretPreview(horizontalDrag)
                                                 change.consume()
-                                            } else {
+                                            } else if (hasNote && phoneLayout) {
+                                                scrollingStaff = kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)
+                                            } else if (!hasNote) {
                                                 selectingRectangle = true
                                                 selectionRect = Rect(
                                                     minOf(down.position.x, change.position.x), minOf(down.position.y, change.position.y),
@@ -1628,13 +1640,12 @@ private fun EditorPage(
                                         }
                                         if (scrollingStaff) return@awaitEachGesture
                                         if (pastSlop == null) {
-                                            if (addNoteMode && !hasNote) {
+                                            if (editMode && !hasNote) {
                                                 onAdd(startEvent, startString, entryFret, selectedLengthCode, insertAtNewEvent)
                                                 selectedNotes = setOf(NotePosition(startEvent, startString))
                                                 selectedRestEvent = -1
                                                 selectedBarEvent = -1
                                             } else if (hasNote && !draggingNote) {
-                                                addNoteMode = false
                                                 selectedBarEvent = -1
                                                 onSelect(startEvent, startString)
                                                 selectedNotes = setOf(NotePosition(startEvent, startString))
@@ -1644,7 +1655,7 @@ private fun EditorPage(
                                                 onSelect(-1, -1)
                                                 selectedNotes = emptySet()
                                             }
-                                        } else if (draggingNote) {
+                                        } else if (draggingNote && editMode) {
                                             drag(down.id) { change ->
                                                 noteDragDelta = change.position - down.position
                                                 val targetSystem = (change.position.y / systemHeight.toPx()).toInt().coerceIn(0, systems - 1)
@@ -1910,10 +1921,8 @@ private fun EditorPage(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                AddNotesToggle(addNoteMode) { enabled ->
-                    addNoteMode = enabled
-                    if (enabled) markerPlacement = null
-                }
+                EditModeToggle(editMode, onEditModeChange)
+                if (editMode) {
                 OutlinedButton(onClick = deleteSelectedNotes, enabled = notePositionsToDelete.isNotEmpty(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
                     Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete")
                 }
@@ -1947,13 +1956,14 @@ private fun EditorPage(
                         }
                     }
                 }
+                }
             }
             PhoneCollapsibleControlSection(
                 title = "Editing",
-                summary = "Bar lines · repeats · note tools · transpose",
+                summary = if (editMode) "Bar lines · repeats · note tools · transpose" else "Turn on Edit mode to change the tab",
                 preferenceKey = "phoneTabEditingControlsExpandedLandscape",
                 initiallyExpanded = false,
-                content = editorActions
+                content = editorActionButtons
             )
         }
         if (!phoneLayout && !tabletLayout) editorActions()
@@ -2005,16 +2015,16 @@ private fun EditorPage(
 }
 
 @Composable
-private fun AddNotesToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun EditModeToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
         Modifier.heightIn(min = 40.dp)
-            .semantics { contentDescription = "Add notes" }
+            .semantics { contentDescription = "Edit mode" }
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Add notes", fontSize = 13.sp, color = ink)
+        Text("Edit mode", fontSize = 13.sp, color = ink)
         Switch(checked = checked, onCheckedChange = null)
     }
 }
