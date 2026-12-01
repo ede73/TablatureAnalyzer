@@ -127,7 +127,7 @@ private fun selectedNoteContextRangeAndroid(document: TabDocument, selectedEvent
     return minOf(selectedEvent, noteEvents[(position - 4).coerceAtLeast(0)])..maxOf(selectedEvent, noteEvents[(position + 4).coerceAtMost(noteEvents.lastIndex)])
 }
 
-private data class AndroidSoundNote(val pitch: Int, val duration: Double, val program: Int)
+private data class AndroidSoundNote(val pitch: Int, val duration: Double, val program: Int, val isPercussion: Boolean)
 private data class AndroidSoundEvent(val index: Int, val durationSeconds: Double, val tempoBpm: Int, val notes: List<AndroidSoundNote>)
 
 private object AndroidTabPlayback {
@@ -234,7 +234,12 @@ private object AndroidTabPlayback {
                         val noteDuration = partEvent.durationUnits.getOrNull(string)?.toDouble()?.div(part.divisions.coerceAtLeast(1))
                             ?: partEvent.lengthCodes.getOrNull(string)?.let { durationUnitsForLengthCode(it, part.divisions).toDouble() / part.divisions.coerceAtLeast(1) }
                             ?: 1.0
-                        AndroidSoundNote(((part.tuning.getOrNull(string) ?: return@mapIndexedNotNull null) + fret).coerceIn(0, 127), noteDuration.coerceIn(0.05, 8.0), part.midiProgram.coerceIn(0, 127))
+                        AndroidSoundNote(
+                            pitch = ((part.tuning.getOrNull(string) ?: return@mapIndexedNotNull null) + fret).coerceIn(0, 127),
+                            duration = noteDuration.coerceIn(0.05, 8.0),
+                            program = part.midiProgram.coerceIn(0, 127),
+                            isPercussion = part.isPercussion,
+                        )
                     }
                 }
             }
@@ -257,7 +262,9 @@ private object AndroidTabPlayback {
                 var sample = 0.0
                 event.notes.forEach { note ->
                     val noteSeconds = minOf(duration, note.duration * 60.0 / event.tempoBpm * 100.0 / session.speedPercent.coerceIn(25, 200))
-                    if (t < noteSeconds) {
+                    if (note.isPercussion) {
+                        sample += percussionSampleAt(note.pitch, note.program, frame + i, SAMPLE_RATE) * 0.78
+                    } else if (t < noteSeconds) {
                         val frequency = 440.0 * Math.pow(2.0, (note.pitch - 69) / 12.0)
                         val attack = (1.0 - exp(-t * 70.0)).coerceIn(0.0, 1.0)
                         val release = if (t > noteSeconds * 0.82) ((noteSeconds - t) / (noteSeconds * 0.18)).coerceIn(0.0, 1.0) else 1.0
@@ -279,21 +286,25 @@ private object AndroidTabPlayback {
 
 }
 
-actual fun PlatformAuditionNote(midiPitch: Int) {
+actual fun PlatformAuditionNote(midiPitch: Int, midiProgram: Int, isPercussion: Boolean) {
     if (midiPitch !in 0..127) return
     Thread({
         runCatching {
             val sampleRate = 22_050
             val sampleCount = sampleRate * 45 / 100
             val pcm = ByteArray(sampleCount * 2)
-            val frequency = 440.0 * Math.pow(2.0, (midiPitch - 69) / 12.0)
             for (i in 0 until sampleCount) {
                 val t = i.toDouble() / sampleRate
+                val frequency = 440.0 * Math.pow(2.0, (midiPitch - 69) / 12.0)
                 val envelope = kotlin.math.exp(-5.0 * t) * (1.0 - kotlin.math.exp(-90.0 * t))
-                val tone = kotlin.math.sin(2.0 * Math.PI * frequency * t) * 0.68 +
-                    kotlin.math.sin(2.0 * Math.PI * frequency * 2.01 * t) * 0.22 +
-                    kotlin.math.sin(2.0 * Math.PI * frequency * 3.0 * t) * 0.10
-                val sample = (tone * envelope * Short.MAX_VALUE * 0.7).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                val tone = if (isPercussion) {
+                    percussionSampleAt(midiPitch, midiProgram, i, sampleRate) * 0.8
+                } else {
+                    (kotlin.math.sin(2.0 * Math.PI * frequency * t) * 0.68 +
+                        kotlin.math.sin(2.0 * Math.PI * frequency * 2.01 * t) * 0.22 +
+                        kotlin.math.sin(2.0 * Math.PI * frequency * 3.0 * t) * 0.10) * envelope
+                }
+                val sample = (tone * Short.MAX_VALUE * 0.7).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                 pcm[i * 2] = sample.toByte()
                 pcm[i * 2 + 1] = (sample.toInt() shr 8).toByte()
             }

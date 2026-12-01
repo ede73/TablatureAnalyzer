@@ -422,13 +422,14 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                                 selectedString = target
                                 updated.tuning.getOrNull(target)
                                     ?.plus(updated.events.getOrNull(event)?.frets?.getOrNull(target) ?: 0)
-                                    ?.let(::PlatformAuditionNote)
+                                    ?.let { PlatformAuditionNote(it, updated.activePart.midiProgram, updated.activePart.isPercussion) }
                             }
                         },
                         onSetFret = { event, string, fret ->
                             val updated = setNoteFret(document, event, string, fret)
                             updateDocument(updated)
-                            updated.tuning.getOrNull(string)?.plus(fret)?.let(::PlatformAuditionNote)
+                            updated.tuning.getOrNull(string)?.plus(fret)
+                                ?.let { PlatformAuditionNote(it, updated.activePart.midiProgram, updated.activePart.isPercussion) }
                         },
                         onMoveDirection = { selection, direction ->
                             val notesToMove = selection.ifEmpty {
@@ -452,7 +453,8 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                             updateDocument(addNoteAt(document, event, string, fret, lengthCode, insertAtNewEvent))
                             selectedEvent = event.coerceIn(0, document.events.lastIndex.coerceAtLeast(0))
                             selectedString = string
-                            document.tuning.getOrNull(string)?.plus(fret)?.let(::PlatformAuditionNote)
+                            document.tuning.getOrNull(string)?.plus(fret)
+                                ?.let { PlatformAuditionNote(it, document.activePart.midiProgram, document.activePart.isPercussion) }
                         },
                         onSetLength = { positions, code ->
                             updateDocument(setNoteLengthsAt(document, positions, code))

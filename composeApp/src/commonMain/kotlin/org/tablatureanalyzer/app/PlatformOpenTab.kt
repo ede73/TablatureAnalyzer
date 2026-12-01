@@ -18,7 +18,7 @@ expect fun PlatformSaveProjectButton(contents: String)
 expect fun PlatformMidiPlayerButton(document: TabDocument, replayEventIndex: Int?, durationPreviewRequestId: Int, playheadEventIndex: Int, selectedPlaybackRange: IntRange?, playbackResetRequestId: Int, onPlayingEvent: (Int?) -> Unit)
 
 /** Play a brief preview when a tab note is added or edited. */
-expect fun PlatformAuditionNote(midiPitch: Int)
+expect fun PlatformAuditionNote(midiPitch: Int, midiProgram: Int = 24, isPercussion: Boolean = false)
 
 expect object PlatformPreferences {
     fun get(key: String): String?
