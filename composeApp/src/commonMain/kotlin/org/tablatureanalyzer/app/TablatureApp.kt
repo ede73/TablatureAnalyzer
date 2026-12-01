@@ -254,28 +254,6 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     }
                 }
             }
-            val phoneQuickActions: @Composable () -> Unit = {
-                if (page == 0) {
-                    FlowRow(
-                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(onClick = ::requestNewTab, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) { Text("New") }
-                        PlatformOpenTabButton(onBytes = { bytes ->
-                            runCatching { TabCodec.parse(bytes) }
-                                .onSuccess(::loadDocument)
-                                .onFailure { openError = it.message ?: "Could not read this file." }
-                        })
-                        OutlinedButton(onClick = { showImport = true }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) { Text("Paste") }
-                        PlatformSaveProjectButton(TabCodec.encodeInternal(document))
-                        PlatformSaveMusicXmlButton(MusicXmlCodec.encode(document))
-                        OutlinedButton(onClick = ::undoDocument, enabled = undoHistory.isNotEmpty(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("↶ Undo") }
-                        OutlinedButton(onClick = ::redoDocument, enabled = redoHistory.isNotEmpty(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("↷ Redo") }
-                    }
-                }
-            }
             val phonePlaybackButton: @Composable () -> Unit = {
                 PlatformMidiPlayerButton(document, durationEditedEventIndex.takeIf { it >= 0 }, durationPreviewRequestId, playheadEventIndex, selectedPlaybackRange, playbackResetRequestId) { eventIndex -> playingEventIndex = eventIndex ?: -1 }
             }
@@ -326,7 +304,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open controls" }) {
+                    IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
                         Text("☰", color = green, fontSize = 18.sp)
                     }
                     NamingSelector("Default", defaultNaming, allowDefault = false) { defaultNaming = it ?: ChordNamingSystem.US }
@@ -351,7 +329,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     }
                 }
                 if (phoneLayout && page == 0) {
-                    IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open controls" }) {
+                    IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
                         Text("☰", color = green, fontSize = 20.sp)
                     }
                 } else if (!phoneLayout) {
@@ -377,7 +355,6 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     selectedPlaybackRange = selectedPlaybackRange,
                     openControlsRequest = openTabControlsRequest,
                     globalControls = editorHeader,
-                    phoneQuickActions = phoneQuickActions,
                     phonePlaybackButton = phonePlaybackButton,
                     phonePlaybackOptions = phonePlaybackOptions,
                     phoneRecordingControls = phoneRecordingControls,
@@ -790,7 +767,6 @@ private fun EditorPage(
     selectedPlaybackRange: IntRange?,
     openControlsRequest: Int,
     globalControls: @Composable () -> Unit,
-    phoneQuickActions: @Composable () -> Unit,
     phonePlaybackButton: @Composable () -> Unit,
     phonePlaybackOptions: @Composable () -> Unit,
     phoneRecordingControls: @Composable () -> Unit,
@@ -1125,7 +1101,7 @@ private fun EditorPage(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Controls", modifier = Modifier.weight(1f), color = ink, fontWeight = FontWeight.SemiBold)
+                            Text("Menu", modifier = Modifier.weight(1f), color = ink, fontWeight = FontWeight.SemiBold)
                             TextButton(onClick = { coroutineScope.launch { mobileControlsDrawer.close() } }) { Text("Done") }
                         }
                         NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
@@ -1138,12 +1114,6 @@ private fun EditorPage(
     ) {
     Column(Modifier.fillMaxSize()) {
         if (phoneLayout && !phoneLandscape) {
-            PhoneCollapsibleControlSection(
-                title = "File",
-                summary = "New · Open · Paste · Save",
-                preferenceKey = "phoneTabFileControlsExpanded",
-                content = phoneQuickActions
-            )
             PhoneCollapsibleControlSection(
                 title = "Note entry",
                 summary = "${if (addNoteMode) "On" else "Off"} · Fret $entryFret · ${legacyLengthLabel(selectedLengthCode)}" +
@@ -1825,7 +1795,6 @@ private fun EditorPage(
         }
         }
         if (phoneLandscape) {
-            phoneQuickActions()
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
                 phonePlaybackButton()
                 Text("${document.tempoChanges.firstOrNull { it.eventIndex == 0 }?.beatsPerMinute ?: 120} BPM", modifier = Modifier.padding(start = 8.dp), color = muted, fontSize = 11.sp)
@@ -1883,7 +1852,7 @@ private fun EditorPage(
             onDismissRequest = { showLandscapeControls = false },
             title = {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Controls", Modifier.weight(1f))
+                    Text("Menu", Modifier.weight(1f))
                     TextButton(onClick = { showLandscapeControls = false }) { Text("Done") }
                 }
             },
