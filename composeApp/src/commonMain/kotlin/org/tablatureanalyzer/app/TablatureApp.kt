@@ -713,11 +713,12 @@ private fun PhoneCollapsibleControlSection(
     title: String,
     summary: String,
     preferenceKey: String,
+    initiallyExpanded: Boolean = false,
     trailingContent: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     var expanded by remember(preferenceKey) {
-        mutableStateOf(PlatformPreferences.get(preferenceKey)?.toBooleanStrictOrNull() ?: false)
+        mutableStateOf(PlatformPreferences.get(preferenceKey)?.toBooleanStrictOrNull() ?: initiallyExpanded)
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -745,7 +746,7 @@ private fun PhoneCollapsibleControlSection(
             }
             trailingContent()
         }
-        if (expanded) Box(Modifier.fillMaxWidth().padding(start = 4.dp)) { content() }
+        if (expanded) Column(Modifier.fillMaxWidth().padding(start = 4.dp)) { content() }
     }
 }
 
@@ -1106,7 +1107,6 @@ private fun EditorPage(
                         }
                         NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
                         globalControls()
-                        editorActions()
                     }
                 }
             }
@@ -1212,6 +1212,13 @@ private fun EditorPage(
                     )
                 }
             }
+            PhoneCollapsibleControlSection(
+                title = "Editing",
+                summary = "Bar lines · repeats · note tools · transpose",
+                preferenceKey = "phoneTabEditingControlsExpandedPortrait",
+                initiallyExpanded = true,
+                content = editorActions
+            )
             PhoneCollapsibleControlSection(
                 title = "Playback",
                 summary = "${document.tempoChanges.firstOrNull { it.eventIndex == 0 }?.beatsPerMinute ?: 120} BPM · ${if (selectedPlaybackRange != null) "passage loop" else "full tab"}",
@@ -1843,6 +1850,13 @@ private fun EditorPage(
                     }
                 }
             }
+            PhoneCollapsibleControlSection(
+                title = "Editing",
+                summary = "Bar lines · repeats · note tools · transpose",
+                preferenceKey = "phoneTabEditingControlsExpandedLandscape",
+                initiallyExpanded = false,
+                content = editorActions
+            )
         }
         if (!phoneLayout) editorActions()
     }
@@ -1860,7 +1874,6 @@ private fun EditorPage(
                 Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
                     globalControls()
-                    editorActions()
                 }
             },
             confirmButton = {}
