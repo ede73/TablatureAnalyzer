@@ -30,4 +30,30 @@ class NoteEntryTest {
         assertNull(later.events[2].frets[1])
         assertEquals(5, later.events[3].frets[1])
     }
+
+    @Test
+    fun clickEntryInGapInsertsEventAndShiftsLaterNotesRight() {
+        val first = addNoteAt(TabDocument(tuning, emptyList()), 0, stringIndex = 3, fret = 2)
+        val second = addNoteAt(first, 1, stringIndex = 2, fret = 4)
+
+        val inserted = addNoteAt(second, 1, stringIndex = 3, fret = 5, insertAtNewEvent = true)
+
+        assertEquals(3, inserted.events.size)
+        assertEquals(2, inserted.events[0].frets[3])
+        assertEquals(5, inserted.events[1].frets[3])
+        assertEquals(4, inserted.events[2].frets[2])
+    }
+
+    @Test
+    fun deletingSelectedNoteKeepsOtherEventsAndNotes() {
+        val first = addNoteAt(TabDocument(tuning, emptyList()), 0, stringIndex = 3, fret = 2)
+        val second = addNoteAt(first, 1, stringIndex = 2, fret = 4)
+        val third = addNoteAt(second, 2, stringIndex = 1, fret = 6)
+
+        val afterDelete = deleteNoteAt(third, eventIndex = 1, stringIndex = 2)
+
+        assertEquals(2, afterDelete.events.size)
+        assertEquals(2, afterDelete.events[0].frets[3])
+        assertEquals(6, afterDelete.events[1].frets[1])
+    }
 }

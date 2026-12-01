@@ -438,11 +438,24 @@ object TabCodec {
 private fun Char.isAction(): Boolean = this in "sS/\\hHpPtT^~bB)vVrR"
 
 /** Add a note at an event position, extending the tab with empty positions when needed. */
-fun addNoteAt(document: TabDocument, eventIndex: Int, stringIndex: Int, fret: Int, lengthCode: Int? = null): TabDocument {
+fun addNoteAt(
+    document: TabDocument,
+    eventIndex: Int,
+    stringIndex: Int,
+    fret: Int,
+    lengthCode: Int? = null,
+    insertAtNewEvent: Boolean = false,
+): TabDocument {
     if (stringIndex !in document.tuning.indices || fret !in 0..36) return document
     val events = document.events.toMutableList()
     val index = eventIndex.coerceAtLeast(0)
     while (events.size <= index) events += TabEvent(List(document.tuning.size) { null })
+    if (insertAtNewEvent && index < document.events.size) {
+        val frets = MutableList<Int?>(document.tuning.size) { null }.also { it[stringIndex] = fret }
+        val lengths = MutableList<Int?>(document.tuning.size) { null }.also { it[stringIndex] = lengthCode }
+        events.add(index, TabEvent(frets, lengthCodes = lengths))
+        return document.copy(events = events)
+    }
     val existing = events[index]
     if (existing.restDurationUnits != null) {
         val frets = MutableList<Int?>(document.tuning.size) { null }.also { it[stringIndex] = fret }

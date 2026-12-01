@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -420,8 +421,8 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                             }
                             if (result.applied) result.movedSelection else selection
                         },
-                        onAdd = { event, string, fret, lengthCode ->
-                            updateDocument(addNoteAt(document, event, string, fret, lengthCode))
+                        onAdd = { event, string, fret, lengthCode, insertAtNewEvent ->
+                            updateDocument(addNoteAt(document, event, string, fret, lengthCode, insertAtNewEvent))
                             selectedEvent = event.coerceIn(0, document.events.lastIndex.coerceAtLeast(0))
                             selectedString = string
                             document.tuning.getOrNull(string)?.plus(fret)?.let(::PlatformAuditionNote)
@@ -693,7 +694,7 @@ private data class EditorPageActions(
     val onMove: (Int, Int, Int) -> Unit,
     val onSetFret: (Int, Int, Int) -> Unit,
     val onMoveDirection: (Set<NotePosition>, Int) -> Set<NotePosition>,
-    val onAdd: (Int, Int, Int, Int) -> Unit,
+    val onAdd: (Int, Int, Int, Int, Boolean) -> Unit,
     val onSetLength: (Set<NotePosition>, Int) -> Unit,
     val onConvertToRest: (Set<Int>) -> Unit,
     val onRemoveRest: (Int) -> Unit,
@@ -1121,7 +1122,7 @@ private fun EditorPage(
         if (phoneLayout && !phoneLandscape) {
             PhoneCollapsibleControlSection(
                 title = "Note entry",
-                summary = "${if (addNoteMode) "On" else "Off"} · Fret $entryFret · ${legacyLengthLabel(selectedLengthCode)}" +
+                summary = "Add notes ${if (addNoteMode) "On" else "Off"} · Fret $entryFret · ${legacyLengthLabel(selectedLengthCode)}" +
                     notePositionsToDelete.takeIf { it.isNotEmpty() }?.let { " · ${it.size} selected" }.orEmpty(),
                 preferenceKey = "phoneTabNoteControlsExpanded",
                 trailingContent = {
@@ -1148,21 +1149,26 @@ private fun EditorPage(
                     }
                 },
             ) {
-                Column(Modifier.fillMaxWidth()) {
-                    FlowRow(
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                        onClick = {
-                            addNoteMode = !addNoteMode
-                            if (addNoteMode) markerPlacement = null
-                        },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                        ) { Text(if (addNoteMode) "Add note: On" else "Add note") }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AddNotesToggle(addNoteMode) { enabled ->
+                            addNoteMode = enabled
+                            if (enabled) markerPlacement = null
+                        }
+                        OutlinedButton(
+                            onClick = deleteSelectedNotes,
+                            enabled = notePositionsToDelete.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.semantics {
+                                contentDescription = when (notePositionsToDelete.size) {
+                                    0 -> "Delete selected notes, no note selected"
+                                    1 -> "Delete selected note"
+                                    else -> "Delete ${notePositionsToDelete.size} selected notes"
+                                }
+                            }
+                        ) { Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete selected") }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         OutlinedButton(
                             onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) },
                             enabled = entryFret > 0,
@@ -1207,11 +1213,10 @@ private fun EditorPage(
                                 )
                             }
                         }
-                        }
                     }
                     Text(
-                        if (addNoteMode) "Tap a string line to add fret $entryFret." else "Choose Add note, then tap a string line to enter a note.",
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        if (addNoteMode) "Tap a string line to add at the next time slot; tap between notes to insert." else "Select a note, then use Delete note.",
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp),
                         color = muted,
                         fontSize = 11.sp
                     )
@@ -1307,7 +1312,7 @@ private fun EditorPage(
                                                     markerPlacement = null
                                                 }
                                                 null -> if (addNoteMode) {
-                                                    onAdd(event, string, entryFret, selectedLengthCode)
+                                                    onAdd(event, string, entryFret, selectedLengthCode, false)
                                                     selectedBarEvent = -1
                                                 } else {
                                                     selectedBarEvent = -1
@@ -1383,7 +1388,16 @@ private fun EditorPage(
                                         val system = (down.position.y / systemHeight.toPx()).toInt().coerceIn(0, systems - 1)
                                         val localColumn = ((down.position.x - leftPx) / colGapPx).roundToInt() - 1
                                         val rawEvent = system * columnsPerSystem + localColumn
-                                        val startEvent = if (addNoteMode || markerPlacement != null) rawEvent.coerceAtLeast(0) else rawEvent.coerceIn(0, document.events.lastIndex.coerceAtLeast(0))
+                                        val slotPosition = (down.position.x - leftPx) / colGapPx
+                                        val nearestEvent = slotPosition.roundToInt() - 1
+                                        val nearestCenterX = leftPx + colGapPx * (nearestEvent + 1)
+                                        val insertAtNewEvent = addNoteMode && document.events.isNotEmpty() &&
+                                            kotlin.math.abs(down.position.x - nearestCenterX) > colGapPx * 0.28f
+                                        val startEvent = when {
+                                            insertAtNewEvent -> (system * columnsPerSystem + slotPosition.toInt()).coerceIn(0, document.events.size)
+                                            addNoteMode || markerPlacement != null -> rawEvent.coerceAtLeast(0)
+                                            else -> rawEvent.coerceIn(0, document.events.lastIndex.coerceAtLeast(0))
+                                        }
                                         val localY = down.position.y - system * systemHeight.toPx()
                                         val startString = ((localY - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                         if (downEvent.buttons.isSecondaryPressed) {
@@ -1500,7 +1514,8 @@ private fun EditorPage(
                                             }
                                             return@awaitEachGesture
                                         }
-                                        val hasNote = document.events.getOrNull(startEvent)?.let { it.restDurationUnits == null && it.frets.getOrNull(startString) != null } == true
+                                        val hasNote = !insertAtNewEvent && document.events.getOrNull(startEvent)
+                                            ?.let { it.restDurationUnits == null && it.frets.getOrNull(startString) != null } == true
                                         heldNote = NotePosition(startEvent, startString).takeIf { hasNote }
                                         var draggingNote = false
                                         var selectingRectangle = false
@@ -1538,11 +1553,12 @@ private fun EditorPage(
                                         }
                                         if (pastSlop == null) {
                                             if (addNoteMode && !hasNote) {
-                                                onAdd(startEvent, startString, entryFret, selectedLengthCode)
+                                                onAdd(startEvent, startString, entryFret, selectedLengthCode, insertAtNewEvent)
                                                 selectedNotes = setOf(NotePosition(startEvent, startString))
                                                 selectedRestEvent = -1
                                                 selectedBarEvent = -1
                                             } else if (hasNote && !draggingNote) {
+                                                addNoteMode = false
                                                 selectedBarEvent = -1
                                                 onSelect(startEvent, startString)
                                                 selectedNotes = setOf(NotePosition(startEvent, startString))
@@ -1817,13 +1833,13 @@ private fun EditorPage(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
-                    onClick = {
-                        addNoteMode = !addNoteMode
-                        if (addNoteMode) markerPlacement = null
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                ) { Text(if (addNoteMode) "Add note: On" else "Add note", fontSize = 12.sp) }
+                AddNotesToggle(addNoteMode) { enabled ->
+                    addNoteMode = enabled
+                    if (enabled) markerPlacement = null
+                }
+                OutlinedButton(onClick = deleteSelectedNotes, enabled = notePositionsToDelete.isNotEmpty(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                    Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete")
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     OutlinedButton(onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) }, enabled = entryFret > 0, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("−") }
                     Text("Fret $entryFret", modifier = Modifier.padding(horizontal = 2.dp), color = ink, fontSize = 12.sp)
@@ -1885,6 +1901,21 @@ private fun EditorPage(
         )
     }
 
+}
+
+@Composable
+private fun AddNotesToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.heightIn(min = 40.dp)
+            .semantics { contentDescription = "Add notes" }
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Add notes", fontSize = 13.sp, color = ink)
+        Switch(checked = checked, onCheckedChange = null)
+    }
 }
 
 @Composable
