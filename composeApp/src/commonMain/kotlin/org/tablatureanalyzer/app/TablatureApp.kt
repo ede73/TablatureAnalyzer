@@ -203,7 +203,8 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
             // controls-drawer layout after rotating to landscape.
             val phoneLayout = minOf(maxWidth, maxHeight) < 600.dp
             val phoneLandscape = IsAndroidPlatform && phoneLayout && maxWidth > maxHeight
-            val tabletLandscape = IsAndroidPlatform && !phoneLayout && maxWidth > maxHeight
+            val tabletLayout = IsAndroidPlatform && !phoneLayout
+            val tabletLandscape = tabletLayout && maxWidth > maxHeight
             val appStringGap = if (phoneLayout) 20.dp else 32.dp
             fun requestNewTab() {
                 val hasContent = document.events.isNotEmpty() ||
@@ -211,6 +212,23 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     document.timeSignatures != listOf(TabTimeSignatureChange(0, 4, 4))
                 if (hasContent) showNewTabConfirmation = true
                 else loadDocument(TabDocument(document.tuning, emptyList()))
+            }
+            val editorFileActions: @Composable FlowRowScope.() -> Unit = {
+                OutlinedButton(onClick = ::requestNewTab) { Text("New") }
+                PlatformOpenTabButton(onBytes = { bytes ->
+                    runCatching { TabCodec.parse(bytes) }
+                        .onSuccess(::loadDocument)
+                        .onFailure { openError = it.message ?: "Could not read this file." }
+                })
+                OutlinedButton(onClick = { showImport = true }) { Text("Paste") }
+                PlatformSaveProjectButton(TabCodec.encodeInternal(document))
+                PlatformSaveMusicXmlButton(MusicXmlCodec.encode(document))
+            }
+            val editorHistoryActions: @Composable () -> Unit = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = ::undoDocument, enabled = undoHistory.isNotEmpty()) { Text("↶ Undo") }
+                    OutlinedButton(onClick = ::redoDocument, enabled = redoHistory.isNotEmpty()) { Text("↷ Redo") }
+                }
             }
             val editorHeader: @Composable () -> Unit = {
                 if (page == 0) {
@@ -221,15 +239,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(onClick = ::requestNewTab) { Text("New") }
-                        PlatformOpenTabButton(onBytes = { bytes ->
-                            runCatching { TabCodec.parse(bytes) }
-                                .onSuccess(::loadDocument)
-                                .onFailure { openError = it.message ?: "Could not read this file." }
-                        })
-                        OutlinedButton(onClick = { showImport = true }) { Text("Paste") }
-                        PlatformSaveProjectButton(TabCodec.encodeInternal(document))
-                        PlatformSaveMusicXmlButton(MusicXmlCodec.encode(document))
+                        editorFileActions()
                         OutlinedButton(onClick = ::undoDocument, enabled = undoHistory.isNotEmpty()) { Text("↶ Undo") }
                         OutlinedButton(onClick = ::redoDocument, enabled = redoHistory.isNotEmpty()) { Text("↷ Redo") }
                         OutlinedTextField(
@@ -344,9 +354,14 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     }
                 } else if (!phoneLayout) {
                     NamingSelector("Default", defaultNaming, allowDefault = false) { defaultNaming = it ?: ChordNamingSystem.US }
+                    if (tabletLayout && page == 0) {
+                        IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
+                            Text("☰", color = green, fontSize = 20.sp)
+                        }
+                    }
                 }
             }
-            if (!phoneLayout) editorHeader()
+            if (!phoneLayout && !tabletLayout) editorHeader()
             if (!phoneLandscape) Spacer(Modifier.height(6.dp))
             if (page == 0) {
                 EditorPage(
@@ -362,9 +377,12 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     onNamingOverride = { tabNamingOverride = it },
                     phoneLayout = phoneLayout,
                     phoneLandscape = phoneLandscape,
+                    tabletLayout = tabletLayout,
                     selectedPlaybackRange = selectedPlaybackRange,
                     openControlsRequest = openTabControlsRequest,
                     globalControls = editorHeader,
+                    fileActions = { FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { editorFileActions() } },
+                    historyActions = editorHistoryActions,
                     phonePlaybackButton = phonePlaybackButton,
                     phonePlaybackOptions = phonePlaybackOptions,
                     phoneRecordingControls = phoneRecordingControls,
@@ -775,9 +793,12 @@ private fun EditorPage(
     onNamingOverride: (ChordNamingSystem?) -> Unit,
     phoneLayout: Boolean,
     phoneLandscape: Boolean,
+    tabletLayout: Boolean,
     selectedPlaybackRange: IntRange?,
     openControlsRequest: Int,
     globalControls: @Composable () -> Unit,
+    fileActions: @Composable () -> Unit,
+    historyActions: @Composable () -> Unit,
     phonePlaybackButton: @Composable () -> Unit,
     phonePlaybackOptions: @Composable () -> Unit,
     phoneRecordingControls: @Composable () -> Unit,
@@ -902,6 +923,7 @@ private fun EditorPage(
     LaunchedEffect(openControlsRequest) {
         if (phoneLandscape && openControlsRequest > 0) showLandscapeControls = true
         else if (phoneLayout && openControlsRequest > 0) mobileControlsDrawer.open()
+        else if (tabletLayout && openControlsRequest > 0) mobileControlsDrawer.open()
     }
     fun applyFretLimitEdit(operation: GroupFretOperation, input: String) {
         val limit = input.toIntOrNull()?.takeIf { it in 0..36 } ?: return
@@ -1107,9 +1129,9 @@ private fun EditorPage(
         drawerState = mobileControlsDrawer,
         gesturesEnabled = phoneLayout && !phoneLandscape,
         drawerContent = {
-            if (phoneLayout && !phoneLandscape) {
+            if ((phoneLayout && !phoneLandscape) || tabletLayout) {
                 ModalDrawerSheet(
-                    modifier = Modifier.fillMaxHeight().widthIn(max = 360.dp),
+                    modifier = Modifier.fillMaxHeight().widthIn(max = if (tabletLayout) 420.dp else 360.dp),
                     drawerContainerColor = surface
                 ) {
                     Column(
@@ -1121,14 +1143,17 @@ private fun EditorPage(
                             TextButton(onClick = { coroutineScope.launch { mobileControlsDrawer.close() } }) { Text("Done") }
                         }
                         NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
-                        globalControls()
+                        if (tabletLayout) {
+                            Text("File", color = green, fontWeight = FontWeight.SemiBold)
+                            fileActions()
+                        } else globalControls()
                     }
                 }
             }
         }
     ) {
     val tabControlsSheetState = rememberBottomSheetScaffoldState()
-    val phonePortraitControls: @Composable ColumnScope.() -> Unit = {
+    val tabPullupControls: @Composable ColumnScope.() -> Unit = {
         Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState())) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
@@ -1253,7 +1278,10 @@ private fun EditorPage(
                 summary = "Bar lines · repeats · note tools · transpose",
                 preferenceKey = "phoneTabEditingControlsExpandedPortrait",
                 initiallyExpanded = true,
-                content = editorActions
+                content = {
+                    if (tabletLayout) historyActions()
+                    editorActions()
+                }
             )
             PhoneCollapsibleControlSection(
                 title = "Playback",
@@ -1913,12 +1941,12 @@ private fun EditorPage(
                 content = editorActions
             )
         }
-        if (!phoneLayout) editorActions()
+        if (!phoneLayout && !tabletLayout) editorActions()
     }
-    if (phoneLayout && !phoneLandscape) {
+    if ((phoneLayout && !phoneLandscape) || tabletLayout) {
         BottomSheetScaffold(
             scaffoldState = tabControlsSheetState,
-            sheetPeekHeight = 88.dp,
+            sheetPeekHeight = if (tabletLayout) 72.dp else 88.dp,
             sheetContainerColor = surface,
             sheetContentColor = ink,
             sheetDragHandle = {
@@ -1932,7 +1960,7 @@ private fun EditorPage(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) { BottomSheetDefaults.DragHandle() }
             },
-            sheetContent = phonePortraitControls
+            sheetContent = tabPullupControls
         ) { innerPadding ->
             Column(Modifier.fillMaxSize().padding(innerPadding), content = tabScreenContent)
         }
