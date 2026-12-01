@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
@@ -894,6 +895,11 @@ private fun EditorPage(
     val selectedNotePositions = selectedNotes.filter { position ->
         document.events.getOrNull(position.eventIndex)?.frets?.getOrNull(position.stringIndex) != null
     }.toSet()
+    val scoreContentDescription = remember(document.events, selectedNotePositions) {
+        val noteCount = document.events.sumOf { event -> event.frets.count { it != null } }
+        val noteLabel = if (noteCount == 1) "1 note" else "$noteCount notes"
+        "Tablature score: $noteLabel, ${selectedNotePositions.size} selected"
+    }
     val selectedFretValues = selectedNotePositions.mapNotNull { position ->
         document.events.getOrNull(position.eventIndex)?.frets?.getOrNull(position.stringIndex)
     }
@@ -1446,7 +1452,12 @@ private fun EditorPage(
                 ) {
                     if (document.events.isEmpty()) {
                         Canvas(
-                                Modifier.fillMaxWidth().height(maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1))).background(paper, RoundedCornerShape(12.dp))
+                                Modifier.fillMaxWidth().height(maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1)))
+                                    .background(paper, RoundedCornerShape(12.dp))
+                                    .testTag("tablature-score")
+                                    .semantics {
+                                        contentDescription = scoreContentDescription
+                                    }
                                     .pointerInput(editMode, selectMode, markerPlacement, selectedLengthCode, entryFret, document.tuning) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -1533,6 +1544,10 @@ private fun EditorPage(
                                 }
                             }
                             Canvas(Modifier.fillMaxWidth().height(systemHeight * systems)
+                                .testTag("tablature-score")
+                                .semantics {
+                                    contentDescription = scoreContentDescription
+                                }
                                 .focusRequester(editorFocusRequester)
                                 .focusable()
                                 .onKeyEvent { keyEvent ->
@@ -1709,7 +1724,9 @@ private fun EditorPage(
                                                 (delta.y / tabStringGap.toPx()).roundToInt()
                                             } else 0
                                         }
+                                        var crossedTouchSlop = false
                                         val pastSlop = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                                            crossedTouchSlop = true
                                             val delta = change.position - down.position
                                             if (phoneLayout && !selectMode && !hasNote && kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) {
                                                 scrollingStaff = true
@@ -1759,7 +1776,10 @@ private fun EditorPage(
                                             }
                                         }
                                         if (scrollingStaff) return@awaitEachGesture
-                                        if (pastSlop == null) {
+                                        // A drag on an empty staff can intentionally remain unconsumed so the
+                                        // parent scroll view can handle it. It still must never fall through
+                                        // to the discrete-tap note-entry action.
+                                        if (pastSlop == null && !crossedTouchSlop) {
                                             if (phoneLayout && selectMode && hasNote) {
                                                 val tapped = NotePosition(startEvent, startString)
                                                 selectedNotes = if (tapped in selectedNotes) selectedNotes - tapped else selectedNotes + tapped
