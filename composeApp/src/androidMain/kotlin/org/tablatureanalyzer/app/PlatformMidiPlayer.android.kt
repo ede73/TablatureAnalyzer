@@ -286,36 +286,67 @@ private object AndroidTabPlayback {
 
 }
 
-actual fun PlatformAuditionNote(midiPitch: Int, midiProgram: Int, isPercussion: Boolean) {
-    if (midiPitch !in 0..127) return
-    Thread({
-        runCatching {
-            val sampleRate = 22_050
-            val sampleCount = sampleRate * 45 / 100
-            val pcm = ByteArray(sampleCount * 2)
-            for (i in 0 until sampleCount) {
-                val t = i.toDouble() / sampleRate
-                val frequency = 440.0 * Math.pow(2.0, (midiPitch - 69) / 12.0)
-                val envelope = kotlin.math.exp(-5.0 * t) * (1.0 - kotlin.math.exp(-90.0 * t))
-                val tone = if (isPercussion) {
-                    percussionSampleAt(midiPitch, midiProgram, i, sampleRate) * 0.8
-                } else {
-                    (kotlin.math.sin(2.0 * Math.PI * frequency * t) * 0.68 +
-                        kotlin.math.sin(2.0 * Math.PI * frequency * 2.01 * t) * 0.22 +
-                        kotlin.math.sin(2.0 * Math.PI * frequency * 3.0 * t) * 0.10) * envelope
-                }
-                val sample = (tone * Short.MAX_VALUE * 0.7).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                pcm[i * 2] = sample.toByte()
-                pcm[i * 2 + 1] = (sample.toInt() shr 8).toByte()
-            }
-            val format = AudioFormat.Builder().setSampleRate(sampleRate).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
-            val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-            val audio = AudioTrack.Builder().setAudioAttributes(attributes).setAudioFormat(format).setBufferSizeInBytes(pcm.size).setTransferMode(AudioTrack.MODE_STATIC).build()
+actual fun PlatformAuditionNote(midiPitch: Int, midiProgram: Int, isPercussion: Boolean) =
+    AndroidNoteAudition.play(midiPitch, midiProgram, isPercussion)
+
+private object AndroidNoteAudition {
+    private var requestId = 0
+    private var currentTrack: AudioTrack? = null
+    private var currentWorker: Thread? = null
+
+    @Synchronized
+    fun play(midiPitch: Int, midiProgram: Int, isPercussion: Boolean) {
+        if (midiPitch !in 0..127) return
+        val request = ++requestId
+        currentWorker?.interrupt()
+        currentTrack?.let { track -> runCatching { track.pause(); track.flush() } }
+        currentTrack = null
+
+        val worker = Thread({
+            var audio: AudioTrack? = null
             try {
-                audio.write(pcm, 0, pcm.size)
-                audio.play()
+                val sampleRate = 22_050
+                val sampleCount = sampleRate * 45 / 100
+                val pcm = ByteArray(sampleCount * 2)
+                val frequency = 440.0 * Math.pow(2.0, (midiPitch - 69) / 12.0)
+                for (i in 0 until sampleCount) {
+                    val t = i.toDouble() / sampleRate
+                    val envelope = kotlin.math.exp(-5.0 * t) * (1.0 - kotlin.math.exp(-90.0 * t))
+                    val tone = if (isPercussion) {
+                        percussionSampleAt(midiPitch, midiProgram, i, sampleRate) * 0.8
+                    } else {
+                        (kotlin.math.sin(2.0 * Math.PI * frequency * t) * 0.68 +
+                            kotlin.math.sin(2.0 * Math.PI * frequency * 2.01 * t) * 0.22 +
+                            kotlin.math.sin(2.0 * Math.PI * frequency * 3.0 * t) * 0.10) * envelope
+                    }
+                    val sample = (tone * Short.MAX_VALUE * 0.7).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    pcm[i * 2] = sample.toByte()
+                    pcm[i * 2 + 1] = (sample.toInt() shr 8).toByte()
+                }
+                val format = AudioFormat.Builder().setSampleRate(sampleRate).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+                val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+                val track = AudioTrack.Builder().setAudioAttributes(attributes).setAudioFormat(format).setBufferSizeInBytes(pcm.size).setTransferMode(AudioTrack.MODE_STATIC).build()
+                audio = track
+                track.write(pcm, 0, pcm.size)
+                synchronized(this) {
+                    if (requestId != request) return@Thread
+                    currentTrack = track
+                    track.play()
+                }
                 Thread.sleep(470)
-            } finally { audio.release() }
-        }
-    }, "tab-note-audition").apply { isDaemon = true }.start()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (_: Throwable) {
+                // A new fret preview can replace this short audition at any time.
+            } finally {
+                synchronized(this) {
+                    if (currentTrack === audio) currentTrack = null
+                    if (requestId == request) currentWorker = null
+                    audio?.let { track -> runCatching { track.pause(); track.flush(); track.release() } }
+                }
+            }
+        }, "tab-note-audition").apply { isDaemon = true }
+        currentWorker = worker
+        worker.start()
+    }
 }

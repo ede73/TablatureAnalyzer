@@ -428,8 +428,10 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                         onSetFret = { event, string, fret ->
                             val updated = setNoteFret(document, event, string, fret)
                             updateDocument(updated)
-                            updated.tuning.getOrNull(string)?.plus(fret)
-                                ?.let { PlatformAuditionNote(it, updated.activePart.midiProgram, updated.activePart.isPercussion) }
+                        },
+                        onAuditionFret = { string, fret ->
+                            document.activePart.tuning.getOrNull(string)?.plus(fret)
+                                ?.let { PlatformAuditionNote(it, document.activePart.midiProgram, document.activePart.isPercussion) }
                         },
                         onMoveDirection = { selection, direction ->
                             val notesToMove = selection.ifEmpty {
@@ -722,6 +724,7 @@ private data class EditorPageActions(
     val onSelect: (Int, Int) -> Unit,
     val onMove: (Int, Int, Int) -> Unit,
     val onSetFret: (Int, Int, Int) -> Unit,
+    val onAuditionFret: (Int, Int) -> Unit,
     val onMoveDirection: (Set<NotePosition>, Int) -> Set<NotePosition>,
     val onAdd: (Int, Int, Int, Int, Boolean) -> Unit,
     val onSetLength: (Set<NotePosition>, Int) -> Unit,
@@ -814,6 +817,7 @@ private fun EditorPage(
     val onSelect = actions.onSelect
     val onMove = actions.onMove
     val onSetFret = actions.onSetFret
+    val onAuditionFret = actions.onAuditionFret
     val onMoveDirection = actions.onMoveDirection
     val onAdd = actions.onAdd
     val onSetLength = actions.onSetLength
@@ -1574,6 +1578,13 @@ private fun EditorPage(
                                         }
                                         val hasNote = !insertAtNewEvent && document.events.getOrNull(startEvent)
                                             ?.let { it.restDurationUnits == null && it.frets.getOrNull(startString) != null } == true
+                                        var lastAuditionedFret = document.events.getOrNull(startEvent)?.frets?.getOrNull(startString) ?: -1
+                                        fun auditionFretPreview(isHorizontalDrag: Boolean) {
+                                            if (isHorizontalDrag && dragTargetFret in 0..36 && dragTargetFret != lastAuditionedFret) {
+                                                lastAuditionedFret = dragTargetFret
+                                                onAuditionFret(startString, dragTargetFret)
+                                            }
+                                        }
                                         heldNote = NotePosition(startEvent, startString).takeIf { hasNote }
                                         var draggingNote = false
                                         var selectingRectangle = false
@@ -1604,6 +1615,7 @@ private fun EditorPage(
                                                     dragTargetString in document.tuning.indices -> originalFret + document.tuning[startString] - document.tuning[dragTargetString]
                                                     else -> -1
                                                 }
+                                                auditionFretPreview(horizontalDrag)
                                                 change.consume()
                                             } else {
                                                 selectingRectangle = true
@@ -1648,6 +1660,7 @@ private fun EditorPage(
                                                     dragTargetString in document.tuning.indices -> originalFret + document.tuning[startString] - document.tuning[dragTargetString]
                                                     else -> -1
                                                 }
+                                                auditionFretPreview(horizontalDrag)
                                                 change.consume()
                                             }
                                             if (kotlin.math.abs(noteDragDelta.x) > kotlin.math.abs(noteDragDelta.y)) {
