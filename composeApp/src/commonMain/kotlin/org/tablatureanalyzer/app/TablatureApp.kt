@@ -1806,7 +1806,7 @@ private fun EditorPage(
                                                 noteDragDelta = delta
                                                 updateGroupDragPreview(delta)
                                                 change.consume()
-                                            } else if (phoneLayout && selectMode) {
+                                            } else if (IsAndroidPlatform && selectMode) {
                                                 selectingLasso = true
                                                 lassoPoints += change.position
                                                 selectionLasso = lassoPoints.toList()
@@ -1849,7 +1849,7 @@ private fun EditorPage(
                                         // parent scroll view can handle it. It still must never fall through
                                         // to the discrete-tap note-entry action.
                                         if (pastSlop == null && !crossedTouchSlop) {
-                                            if (phoneLayout && selectMode && hasNote) {
+                                            if (IsAndroidPlatform && selectMode && hasNote) {
                                                 val tapped = NotePosition(startEvent, startString)
                                                 selectedNotes = if (tapped in selectedNotes) selectedNotes - tapped else selectedNotes + tapped
                                                 selectedBarEvent = -1
