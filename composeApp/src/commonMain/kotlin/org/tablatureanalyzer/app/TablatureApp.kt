@@ -328,17 +328,17 @@ fun TablatureApp(
         Row(Modifier.fillMaxSize()) {
             if (phoneLandscape) {
                 Column(
-                    Modifier.width(48.dp).fillMaxHeight().background(surface).padding(vertical = 6.dp),
+                    Modifier.width(64.dp).fillMaxHeight().background(surface).padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    listOf("T\nA\nB", "S\nC\nA\nL\nE\nS", "C\nH\nO\nR\nD\nS").forEachIndexed { index, label ->
+                    listOf("Tab", "Scales", "Chords").forEachIndexed { index, label ->
                         Box(
-                            Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 4.dp, vertical = 3.dp)
+                            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 3.dp, vertical = 3.dp)
                                 .background(if (page == index) selection else Color.Transparent, RoundedCornerShape(10.dp))
                                 .clickable { page = index },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(label, fontSize = 8.sp, lineHeight = 9.sp, color = if (page == index) green else muted, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                            Text(label, fontSize = 8.sp, maxLines = 1, color = if (page == index) green else muted, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -422,7 +422,6 @@ fun TablatureApp(
                     tabletLayout = tabletLayout,
                     selectedPlaybackRange = selectedPlaybackRange,
                     openControlsRequest = openTabControlsRequest,
-                    globalControls = editorHeader,
                     fileActions = { FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { editorFileActions() } },
                     historyActions = editorHistoryActions,
                     phonePlaybackButton = phonePlaybackButton,
@@ -852,7 +851,6 @@ private fun EditorPage(
     tabletLayout: Boolean,
     selectedPlaybackRange: IntRange?,
     openControlsRequest: Int,
-    globalControls: @Composable () -> Unit,
     fileActions: @Composable () -> Unit,
     historyActions: @Composable () -> Unit,
     phonePlaybackButton: @Composable () -> Unit,
@@ -1299,7 +1297,7 @@ private fun EditorPage(
         drawerContent = {
             if ((phoneLayout && !phoneLandscape) || tabletLayout) {
                 ModalDrawerSheet(
-                    modifier = Modifier.fillMaxHeight().widthIn(max = if (tabletLayout) 420.dp else 360.dp),
+                    modifier = Modifier.fillMaxHeight().widthIn(max = if (tabletLayout) 420.dp else 320.dp),
                     drawerContainerColor = surface
                 ) {
                     Column(
@@ -1311,10 +1309,12 @@ private fun EditorPage(
                             TextButton(onClick = { coroutineScope.launch { mobileControlsDrawer.close() } }) { Text("Done") }
                         }
                         NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
-                        if (tabletLayout) {
-                            Text("File", color = green, fontWeight = FontWeight.SemiBold)
-                            fileActions()
-                        } else globalControls()
+                        Text("File", color = green, fontWeight = FontWeight.SemiBold)
+                        fileActions()
+                        if (!tabletLayout && editMode) {
+                            Text("History", color = green, fontWeight = FontWeight.SemiBold)
+                            historyActions()
+                        }
                     }
                 }
             }
@@ -1327,113 +1327,119 @@ private fun EditorPage(
         }
     }
     val tabPullupControls: @Composable ColumnScope.() -> Unit = {
-        Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState())) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                phonePlaybackButton()
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Note entry", modifier = Modifier.weight(1f), color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    TextButton(
-                        onClick = deleteSelectedNotes,
-                        enabled = editMode && notePositionsToDelete.isNotEmpty(),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.semantics {
-                            contentDescription = when (notePositionsToDelete.size) {
-                                0 -> "Delete selected notes, no note selected"
-                                1 -> "Delete selected note"
-                                else -> "Delete ${notePositionsToDelete.size} selected notes"
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val availableHeight = maxHeight.takeIf { it != Dp.Infinity } ?: 800.dp
+            val maxSheetHeight = (availableHeight * 0.48f).coerceAtMost(if (tabletLayout) 560.dp else 440.dp)
+            Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight).verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    phonePlaybackButton()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Note entry", modifier = Modifier.weight(1f), color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        TextButton(
+                            onClick = deleteSelectedNotes,
+                            enabled = editMode && notePositionsToDelete.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.semantics {
+                                contentDescription = when (notePositionsToDelete.size) {
+                                    0 -> "Delete selected notes, no note selected"
+                                    1 -> "Delete selected note"
+                                    else -> "Delete ${notePositionsToDelete.size} selected notes"
+                                }
+                            }
+                        ) {
+                            Text(when (notePositionsToDelete.size) {
+                                0 -> "Delete"
+                                1 -> "Delete note"
+                                else -> "Delete ${notePositionsToDelete.size}"
+                            }, fontSize = 11.sp)
+                        }
+                    }
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        EditModeToggle(editMode, onEditModeChange)
+                        if (editMode) {
+                            OutlinedButton(onClick = { selectMode = !selectMode }) {
+                                Text(if (selectMode) "Select mode on" else "Select notes")
                             }
                         }
-                    ) {
-                        Text(when (notePositionsToDelete.size) {
-                            0 -> "Delete"
-                            1 -> "Delete note"
-                            else -> "Delete ${notePositionsToDelete.size}"
-                        }, fontSize = 11.sp)
                     }
-                }
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
-                ) {
-                    EditModeToggle(editMode, onEditModeChange)
                     if (editMode) {
-                        OutlinedButton(onClick = { selectMode = !selectMode }) {
-                            Text(if (selectMode) "Select mode on" else "Select notes")
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            OutlinedButton(
+                                onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) },
+                                enabled = entryFret > 0,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text("−") }
+                            Text("Fret $entryFret", modifier = Modifier.padding(horizontal = 4.dp), color = ink, fontSize = 13.sp)
+                            OutlinedButton(
+                                onClick = { entryFret = (entryFret + 1).coerceAtMost(24) },
+                                enabled = entryFret < 24,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text("+") }
+                            }
+                            Box {
+                            OutlinedButton(
+                                onClick = { showLengthMenu = true },
+                                modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                DurationGlyphIcon(selectedLengthCode, Modifier.size(22.dp, 20.dp))
+                                Text(" ▾", fontSize = 12.sp)
+                            }
+                            DropdownMenu(expanded = showLengthMenu, onDismissRequest = {
+                                showLengthMenu = false
+                                durationMenuTargets = emptySet()
+                            }) {
+                                (1..12).forEach { code ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp))
+                                                Text(legacyLengthLabel(code))
+                                            }
+                                        },
+                                        onClick = {
+                                            selectedLengthCode = code
+                                            if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
+                                            else if (selectedNotes.isNotEmpty()) onSetLength(selectedNotes, code)
+                                            else if (selectedEvent >= 0 && selectedString >= 0) onSetLength(setOf(NotePosition(selectedEvent, selectedString)), code)
+                                            durationMenuTargets = emptySet()
+                                            showLengthMenu = false
+                                        }
+                                    )
+                                }
+                            }
                         }
+                        Text(
+                            if (selectMode) "Draw around notes to add them; tap a selected note to remove it."
+                            else "Tap a string line to add at the next time slot; tap between notes to insert.",
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp),
+                            color = muted,
+                            fontSize = 11.sp
+                        )
+                        if (unplayableNoteCount > 0) {
+                            Text("$unplayableNoteCount invalid fret${if (unplayableNoteCount == 1) "" else "s"}: correct before playback or MusicXML export.", color = error, fontSize = 11.sp)
+                        }
+                    } else {
+                        Text("Turn on Edit mode to add, move, or change notes.", Modifier.padding(horizontal = 4.dp), color = muted, fontSize = 11.sp)
                     }
                 }
                 if (editMode) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        OutlinedButton(
-                            onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) },
-                            enabled = entryFret > 0,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) { Text("−") }
-                        Text("Fret $entryFret", modifier = Modifier.padding(horizontal = 4.dp), color = ink, fontSize = 13.sp)
-                        OutlinedButton(
-                            onClick = { entryFret = (entryFret + 1).coerceAtMost(24) },
-                            enabled = entryFret < 24,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) { Text("+") }
-                        }
-                        Box {
-                        OutlinedButton(
-                            onClick = { showLengthMenu = true },
-                            modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            DurationGlyphIcon(selectedLengthCode, Modifier.size(22.dp, 20.dp))
-                            Text(" ▾", fontSize = 12.sp)
-                        }
-                        DropdownMenu(expanded = showLengthMenu, onDismissRequest = {
-                            showLengthMenu = false
-                            durationMenuTargets = emptySet()
-                        }) {
-                            (1..12).forEach { code ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp))
-                                            Text(legacyLengthLabel(code))
-                                        }
-                                    },
-                                    onClick = {
-                                        selectedLengthCode = code
-                                        if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
-                                        else if (selectedNotes.isNotEmpty()) onSetLength(selectedNotes, code)
-                                        else if (selectedEvent >= 0 && selectedString >= 0) onSetLength(setOf(NotePosition(selectedEvent, selectedString)), code)
-                                        durationMenuTargets = emptySet()
-                                        showLengthMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        if (selectMode) "Draw around notes to add them; tap a selected note to remove it."
-                        else "Tap a string line to add at the next time slot; tap between notes to insert.",
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp),
-                        color = muted,
-                        fontSize = 11.sp
-                    )
-                    if (unplayableNoteCount > 0) {
-                        Text("$unplayableNoteCount invalid fret${if (unplayableNoteCount == 1) "" else "s"}: correct before playback or MusicXML export.", color = error, fontSize = 11.sp)
-                    }
-                } else {
-                    Text("Turn on Edit mode to add, move, or change notes.", Modifier.padding(horizontal = 4.dp), color = muted, fontSize = 11.sp)
+                    Text("Editing", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    if (tabletLayout) historyActions()
+                    editorActionButtons(true)
                 }
-            }
-            Text("Editing", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            if (tabletLayout && editMode) historyActions()
-            editorActionButtons(true)
-            Text("Playback", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            phonePlaybackOptions()
-            if (editMode) {
-                Text("Recording", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                phoneRecordingControls()
-            }
+                Text("Playback", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                phonePlaybackOptions()
+                if (editMode) {
+                    Text("Recording", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    phoneRecordingControls()
+                }
+        }
         }
     }
     val tabScreenContent: @Composable ColumnScope.() -> Unit = {
@@ -2219,7 +2225,7 @@ private fun EditorPage(
     if ((phoneLayout && !phoneLandscape) || tabletLayout) {
         BottomSheetScaffold(
             scaffoldState = tabControlsSheetState,
-            sheetPeekHeight = if (tabletLayout) 72.dp else 88.dp,
+            sheetPeekHeight = if (tabletLayout) 64.dp else 72.dp,
             sheetContainerColor = surface,
             sheetContentColor = ink,
             sheetDragHandle = {
@@ -2253,7 +2259,16 @@ private fun EditorPage(
             text = {
                 Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
-                    globalControls()
+                    Text("File", color = green, fontWeight = FontWeight.SemiBold)
+                    fileActions()
+                    if (editMode) {
+                        Text("History", color = green, fontWeight = FontWeight.SemiBold)
+                        historyActions()
+                        Text("Recording", color = green, fontWeight = FontWeight.SemiBold)
+                        phoneRecordingControls()
+                    }
+                    Text("Playback", color = green, fontWeight = FontWeight.SemiBold)
+                    phonePlaybackOptions()
                 }
             },
             confirmButton = {}
