@@ -2291,7 +2291,8 @@ private fun EditorPage(
     } else if (tabletLandscape) {
         DismissibleNavigationDrawer(
             drawerState = tabletLandscapeControlsDrawer,
-            gesturesEnabled = true,
+            // Keep score-wide horizontal gestures, such as lasso selection, out of the drawer drag detector.
+            gesturesEnabled = false,
             drawerContent = {
                 DismissibleDrawerSheet(
                     modifier = Modifier.widthIn(max = 420.dp),
@@ -2324,6 +2325,25 @@ private fun EditorPage(
                     Modifier.align(Alignment.CenterStart)
                         .fillMaxHeight()
                         .width(24.dp)
+                        .pointerInput(tabletLandscapeControlsDrawer.currentValue) {
+                            var horizontalDrag = 0f
+                            val dragThreshold = 24.dp.toPx()
+                            detectHorizontalDragGestures(
+                                onHorizontalDrag = { change, dragAmount ->
+                                    horizontalDrag += dragAmount
+                                    change.consume()
+                                },
+                                onDragEnd = {
+                                    when {
+                                        horizontalDrag > dragThreshold && tabletLandscapeControlsDrawer.currentValue == DrawerValue.Closed ->
+                                            coroutineScope.launch { tabletLandscapeControlsDrawer.open() }
+                                        horizontalDrag < -dragThreshold && tabletLandscapeControlsDrawer.currentValue == DrawerValue.Open ->
+                                            coroutineScope.launch { tabletLandscapeControlsDrawer.close() }
+                                    }
+                                },
+                                onDragCancel = { horizontalDrag = 0f }
+                            )
+                        }
                         .clickable { coroutineScope.launch { tabletLandscapeControlsDrawer.open() } }
                         .semantics { contentDescription = "Pull out Tab controls" },
                     contentAlignment = Alignment.Center
