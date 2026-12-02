@@ -88,7 +88,10 @@ fun TablatureApp(
     initialDocument: TabDocument? = null,
     persistLastTabDocument: Boolean = true,
     initialEditMode: Boolean = false,
-    initialControlsExpanded: Boolean = false
+    initialControlsExpanded: Boolean = false,
+    initialPage: Int = 0,
+    initialMenuOpen: Boolean = false,
+    initialSelectMode: Boolean = false
 ) {
     var document by remember {
         mutableStateOf(initialDocument ?: restoreLastTabDocument() ?: TabDocument(listOf(64, 59, 55, 50, 45, 40), emptyList()))
@@ -157,7 +160,7 @@ fun TablatureApp(
     LaunchedEffect(storedTempo) {
         if (tempoInput.toIntOrNull() != storedTempo) tempoInput = storedTempo.toString()
     }
-    var page by remember { mutableIntStateOf(0) }
+    var page by remember { mutableIntStateOf(initialPage.coerceIn(0, 2)) }
     LaunchedEffect(page) {
         if (page != 0) editMode = false
     }
@@ -183,7 +186,7 @@ fun TablatureApp(
     var importError by remember { mutableStateOf<String?>(null) }
     var openError by remember { mutableStateOf<String?>(null) }
     var showNewTabConfirmation by remember { mutableStateOf(false) }
-    var openTabControlsRequest by remember { mutableIntStateOf(0) }
+    var openTabControlsRequest by remember { mutableIntStateOf(if (initialMenuOpen) 1 else 0) }
     var playingEventIndex by remember { mutableIntStateOf(-1) }
     var upcomingNoteZoomEnabled by remember {
         mutableStateOf(PlatformPreferences.get("upcomingNoteZoomEnabled")?.toBooleanStrictOrNull() ?: true)
@@ -426,6 +429,7 @@ fun TablatureApp(
                     phonePlaybackOptions = phonePlaybackOptions,
                     phoneRecordingControls = phoneRecordingControls,
                     initialControlsExpanded = initialControlsExpanded,
+                    initialSelectMode = initialSelectMode,
                     actions = EditorPageActions(
                         onSelectPart = { partId ->
                             if (partId != document.activePart.id) {
@@ -855,6 +859,7 @@ private fun EditorPage(
     phonePlaybackOptions: @Composable () -> Unit,
     phoneRecordingControls: @Composable () -> Unit,
     initialControlsExpanded: Boolean,
+    initialSelectMode: Boolean,
     actions: EditorPageActions,
 ) {
     val onSelectPart = actions.onSelectPart
@@ -892,7 +897,7 @@ private fun EditorPage(
     var transposeSemitones by remember { mutableStateOf("0") }
     var groupTransformMessage by remember { mutableStateOf("") }
     var selectedNotes by remember { mutableStateOf(emptySet<NotePosition>()) }
-    var selectMode by remember { mutableStateOf(false) }
+    var selectMode by remember { mutableStateOf(initialSelectMode) }
     var selectedRestEvent by remember { mutableIntStateOf(-1) }
     var selectedBarEvent by remember { mutableIntStateOf(-1) }
     val selectedNotePositions = selectedNotes.filter { position ->

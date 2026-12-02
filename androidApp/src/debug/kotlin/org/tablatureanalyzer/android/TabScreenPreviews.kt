@@ -21,43 +21,114 @@ private val previewTab = TabDocument(
 )
 
 @Composable
-private fun TabScreenPreview(editMode: Boolean, controlsExpanded: Boolean = editMode) {
+private fun TabScreenPreview(
+    page: Int = 0,
+    editMode: Boolean = false,
+    controlsExpanded: Boolean = false,
+    menuOpen: Boolean = false
+) {
     TablatureApp(
         initialDocument = previewTab,
         persistLastTabDocument = false,
+        initialPage = page,
         initialEditMode = editMode,
-        initialControlsExpanded = controlsExpanded
+        initialControlsExpanded = controlsExpanded,
+        initialMenuOpen = menuOpen
     )
 }
 
-@Preview(name = "Mobile portrait · view", device = "spec:width=393dp,height=873dp,dpi=420", showSystemUi = true)
+@Preview(name = "Mobile portrait · Tab · view", device = "spec:width=393dp,height=873dp,dpi=420", showSystemUi = true)
 @Composable
-private fun MobilePortraitViewPreview() = TabScreenPreview(editMode = false)
+private fun MobilePortraitTabViewPreview() = TabScreenPreview(page = 0)
 
-@Preview(name = "Mobile portrait · edit", device = "spec:width=393dp,height=873dp,dpi=420", showSystemUi = true)
+@Preview(name = "Mobile portrait · Scales", device = "spec:width=393dp,height=873dp,dpi=420", showSystemUi = true)
 @Composable
-private fun MobilePortraitEditPreview() = TabScreenPreview(editMode = true)
+private fun MobilePortraitScalesPreview() = TabScreenPreview(page = 1)
 
-@Preview(name = "Mobile landscape · view", device = "spec:width=873dp,height=393dp,dpi=420", showSystemUi = true)
+@Preview(name = "Mobile portrait · Chords", device = "spec:width=393dp,height=873dp,dpi=420", showSystemUi = true)
 @Composable
-private fun MobileLandscapeViewPreview() = TabScreenPreview(editMode = false)
+private fun MobilePortraitChordsPreview() = TabScreenPreview(page = 2)
 
-@Preview(name = "Mobile landscape · edit", device = "spec:width=873dp,height=393dp,dpi=420", showSystemUi = true)
+@Preview(name = "Mobile portrait · Controls expanded", device = "spec:width=393dp,height=873dp,dpi=420", showSystemUi = true)
 @Composable
-private fun MobileLandscapeEditPreview() = TabScreenPreview(editMode = true, controlsExpanded = false)
+private fun MobilePortraitControlsPreview() = TabScreenPreview(editMode = true, controlsExpanded = true)
 
-@Preview(name = "Tablet portrait · view", device = "spec:width=800dp,height=1280dp,dpi=320", showSystemUi = true)
+@Preview(name = "Mobile portrait · Pull-up controls", device = "spec:width=393dp,height=873dp,dpi=420", showSystemUi = true)
 @Composable
-private fun TabletPortraitViewPreview() = TabScreenPreview(editMode = false)
+private fun MobilePortraitPullUpPreview() = TabScreenPreview(controlsExpanded = true)
 
-@Preview(name = "Tablet portrait · edit", device = "spec:width=800dp,height=1280dp,dpi=320", showSystemUi = true)
+@Preview(name = "Mobile portrait · Hamburger menu", device = "spec:width=393dp,height=873dp,dpi=420", showSystemUi = true)
 @Composable
-private fun TabletPortraitEditPreview() = TabScreenPreview(editMode = true)
+private fun MobilePortraitHamburgerPreview() = TabScreenPreview(menuOpen = true)
 
-@Preview(name = "Tablet landscape · view", device = "spec:width=1280dp,height=800dp,dpi=320", showSystemUi = true)
+@Preview(name = "Mobile landscape · Tab · view", device = "spec:width=873dp,height=393dp,dpi=420", showSystemUi = true)
 @Composable
-private fun TabletLandscapeViewPreview() = TabScreenPreview(editMode = false)
+private fun MobileLandscapeTabViewPreview() = TabScreenPreview(page = 0)
 
-@Preview(name = "Tablet landscape · edit", device = "spec:width=1280dp,height=800dp,dpi=320", showSystemUi = true)
+@Preview(name = "Mobile landscape · Scales", device = "spec:width=873dp,height=393dp,dpi=420", showSystemUi = true)
 @Composable
-private fun TabletLandscapeEditPreview() = TabScreenPreview(editMode = true)
+private fun MobileLandscapeScalesPreview() = TabScreenPreview(page = 1)
+
+@Preview(name = "Mobile landscape · Chords", device = "spec:width=873dp,height=393dp,dpi=420", showSystemUi = true)
+@Composable
+private fun MobileLandscapeChordsPreview() = TabScreenPreview(page = 2)
+
+@Preview(name = "Mobile landscape · Controls expanded", device = "spec:width=873dp,height=393dp,dpi=420", showSystemUi = true)
+@Composable
+private fun MobileLandscapeControlsPreview() = TabScreenPreview(editMode = true, controlsExpanded = false)
+
+@Preview(name = "Mobile landscape · Pull-up controls", device = "spec:width=873dp,height=393dp,dpi=420", showSystemUi = true)
+@Composable
+private fun MobileLandscapePullUpPreview() = TabScreenPreview(editMode = true, controlsExpanded = true)
+
+@Preview(name = "Mobile landscape · Hamburger menu", device = "spec:width=873dp,height=393dp,dpi=420", showSystemUi = true)
+@Composable
+private fun MobileLandscapeHamburgerPreview() = TabScreenPreview(menuOpen = true)
+
+@Preview(name = "Tablet portrait · Tab · view", device = "spec:width=800dp,height=1280dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletPortraitTabViewPreview() = TabScreenPreview(page = 0)
+
+@Preview(name = "Tablet portrait · Scales", device = "spec:width=800dp,height=1280dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletPortraitScalesPreview() = TabScreenPreview(page = 1)
+
+@Preview(name = "Tablet portrait · Chords", device = "spec:width=800dp,height=1280dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletPortraitChordsPreview() = TabScreenPreview(page = 2)
+
+@Preview(name = "Tablet portrait · Controls expanded", device = "spec:width=800dp,height=1280dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletPortraitControlsPreview() = TabScreenPreview(editMode = true, controlsExpanded = true)
+
+@Preview(name = "Tablet portrait · Pull-up controls", device = "spec:width=800dp,height=1280dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletPortraitPullUpPreview() = TabScreenPreview(controlsExpanded = true)
+
+@Preview(name = "Tablet portrait · Hamburger menu", device = "spec:width=800dp,height=1280dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletPortraitHamburgerPreview() = TabScreenPreview(menuOpen = true)
+
+@Preview(name = "Tablet landscape · Tab · view", device = "spec:width=1280dp,height=800dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletLandscapeTabViewPreview() = TabScreenPreview(page = 0)
+
+@Preview(name = "Tablet landscape · Scales", device = "spec:width=1280dp,height=800dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletLandscapeScalesPreview() = TabScreenPreview(page = 1)
+
+@Preview(name = "Tablet landscape · Chords", device = "spec:width=1280dp,height=800dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletLandscapeChordsPreview() = TabScreenPreview(page = 2)
+
+@Preview(name = "Tablet landscape · Controls expanded", device = "spec:width=1280dp,height=800dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletLandscapeControlsPreview() = TabScreenPreview(editMode = true, controlsExpanded = true)
+
+@Preview(name = "Tablet landscape · Pull-up controls", device = "spec:width=1280dp,height=800dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletLandscapePullUpPreview() = TabScreenPreview(controlsExpanded = true)
+
+@Preview(name = "Tablet landscape · Hamburger menu", device = "spec:width=1280dp,height=800dp,dpi=320", showSystemUi = true)
+@Composable
+private fun TabletLandscapeHamburgerPreview() = TabScreenPreview(menuOpen = true)
