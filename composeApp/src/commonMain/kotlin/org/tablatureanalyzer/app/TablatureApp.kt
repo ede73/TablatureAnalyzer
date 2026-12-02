@@ -1324,7 +1324,13 @@ private fun EditorPage(
             }
         }
     ) {
+    val tabControlsSheetPeekHeight = if (tabletLayout) 64.dp else 72.dp
     val tabControlsSheetState = rememberBottomSheetScaffoldState()
+    val tabControlsVisibleHeight = when {
+        controlsSheetMaxHeight <= 0.dp -> 0.dp
+        tabControlsSheetState.bottomSheetState.currentValue == SheetValue.Expanded -> controlsSheetMaxHeight
+        else -> tabControlsSheetPeekHeight
+    }
     LaunchedEffect(initialControlsExpanded, phoneLandscape, tabletLayout) {
         if (initialControlsExpanded && !phoneLandscape && (phoneLayout || tabletLayout)) {
             tabControlsSheetState.bottomSheetState.expand()
@@ -1490,13 +1496,13 @@ private fun EditorPage(
                     if (document.events.isEmpty()) {
                         val density = LocalDensity.current
                         val maximumStringGap = when {
-                            phoneLayout -> 36.dp
+                            phoneLayout -> 44.dp
                             tabletLayout -> 48.dp
                             else -> 64.dp
                         }
                         val expectedSystems = if (editMode) 2 else 1
                         val visibleStaffHeight = with(density) {
-                            (staffViewportHeightPx.toFloat() - controlsSheetMaxHeight.toPx()).coerceAtLeast(0f).toDp()
+                            (staffViewportHeightPx.toFloat() - tabControlsVisibleHeight.toPx()).coerceAtLeast(0f).toDp()
                         }
                         val emptyStringGap = ((visibleStaffHeight / expectedSystems - 52.dp) /
                             (document.tuning.size - 1).coerceAtLeast(1)).coerceIn(tabStringGap, maximumStringGap)
@@ -1573,12 +1579,12 @@ private fun EditorPage(
                             val baseGapPx = with(density) { tabStringGap.toPx() }
                             val maximumGapPx = with(density) {
                                 when {
-                                    phoneLayout -> 36.dp.toPx()
+                                    phoneLayout -> 44.dp.toPx()
                                     tabletLayout -> 48.dp.toPx()
                                     else -> 64.dp.toPx()
                                 }
                             }
-                            val controlsHeightPx = with(density) { controlsSheetMaxHeight.toPx() }
+                            val controlsHeightPx = with(density) { tabControlsVisibleHeight.toPx() }
                             val visibleStaffHeightPx = (staffViewportHeightPx.toFloat() - controlsHeightPx).coerceAtLeast(0f)
                             val stringGapPx = (
                                 (visibleStaffHeightPx / systems - with(density) { 52.dp.toPx() }) /
@@ -2257,7 +2263,7 @@ private fun EditorPage(
     if ((phoneLayout && !phoneLandscape) || tabletLayout) {
         BottomSheetScaffold(
             scaffoldState = tabControlsSheetState,
-            sheetPeekHeight = if (tabletLayout) 64.dp else 72.dp,
+            sheetPeekHeight = tabControlsSheetPeekHeight,
             sheetContainerColor = surface,
             sheetContentColor = ink,
             sheetDragHandle = {

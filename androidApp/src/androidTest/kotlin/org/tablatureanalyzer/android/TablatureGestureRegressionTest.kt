@@ -30,8 +30,8 @@ class TablatureGestureRegressionTest {
 
         val score = compose.onNodeWithTag("tablature-score")
         score.assertContentDescriptionEquals("Tablature score: 0 notes, 0 selected")
-        score.performTouchInput { click(Offset(100.dp.toPx(), 126.dp.toPx())) }
-        score.performTouchInput { drawEllipseAround(100.dp.toPx(), 126.dp.toPx()) }
+        score.performTouchInput { click(Offset(100.dp.toPx(), 114.dp.toPx())) }
+        score.performTouchInput { drawEllipseAround(100.dp.toPx(), 114.dp.toPx()) }
 
         score.assertContentDescriptionEquals("Tablature score: 0 notes, 0 selected")
     }
@@ -47,21 +47,21 @@ class TablatureGestureRegressionTest {
         val score = compose.onNodeWithTag("tablature-score")
         compose.onNodeWithContentDescription("Edit mode").performClick()
 
-        score.performTouchInput { click(Offset(100.dp.toPx(), 126.dp.toPx())) }
+        score.performTouchInput { click(Offset(100.dp.toPx(), 114.dp.toPx())) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 0 selected")
 
-        score.performTouchInput { drawEllipseAround(285.dp.toPx(), 126.dp.toPx()) }
+        score.performTouchInput { drawEllipseAround(285.dp.toPx(), 114.dp.toPx()) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 0 selected")
 
         compose.onNodeWithText("Select notes").performClick()
 
-        score.performTouchInput { drawEllipseAround(100.dp.toPx(), 126.dp.toPx()) }
+        score.performTouchInput { drawEllipseAround(100.dp.toPx(), 114.dp.toPx()) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 1 selected")
 
-        score.performTouchInput { click(Offset(285.dp.toPx(), 126.dp.toPx())) }
+        score.performTouchInput { click(Offset(285.dp.toPx(), 114.dp.toPx())) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 0 selected")
 
-        score.performTouchInput { click(Offset(100.dp.toPx(), 126.dp.toPx())) }
+        score.performTouchInput { click(Offset(100.dp.toPx(), 114.dp.toPx())) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 1 selected")
     }
 
