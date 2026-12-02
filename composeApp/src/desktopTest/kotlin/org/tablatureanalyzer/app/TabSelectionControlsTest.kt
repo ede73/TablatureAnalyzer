@@ -31,7 +31,7 @@ class TabSelectionControlsTest {
                 TabEvent(listOf(null, null, null, 7, null, null))
             )
         )
-        setContent { MaterialTheme { TablatureApp(initialDocument = document) } }
+        setContent { MaterialTheme { TablatureApp(initialDocument = document, persistLastTabDocument = false) } }
 
         if (onAllNodesWithText("Selection").fetchSemanticsNodes().isNotEmpty()) {
             onNodeWithContentDescription("Edit mode").performClick()

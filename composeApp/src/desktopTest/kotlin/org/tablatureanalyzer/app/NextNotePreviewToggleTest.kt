@@ -18,7 +18,14 @@ class NextNotePreviewToggleTest {
         val previousPreference = PlatformPreferences.get(preferenceKey)
         PlatformPreferences.put(preferenceKey, "true")
         try {
-            setContent { MaterialTheme { TablatureApp() } }
+            setContent {
+                MaterialTheme {
+                    TablatureApp(
+                        initialDocument = TabDocument(listOf(64, 59, 55, 50, 45, 40), emptyList()),
+                        persistLastTabDocument = false
+                    )
+                }
+            }
 
             val previewOption = onNodeWithContentDescription("Preview next note")
             previewOption.assertIsDisplayed()

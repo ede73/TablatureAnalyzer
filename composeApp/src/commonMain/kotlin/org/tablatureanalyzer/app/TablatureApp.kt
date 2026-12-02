@@ -74,7 +74,6 @@ private val selection = Color(0xFF294A3F)
 private val error = Color(0xFFF29A90)
 private const val UNDO_HISTORY_LIMIT = 100
 private const val SEMITONES_PER_OCTAVE = 12
-private const val LAST_TAB_DOCUMENT_PREFERENCE = "lastTabDocument"
 
 private fun restoreLastTabDocument(): TabDocument? = PlatformPreferences.get(LAST_TAB_DOCUMENT_PREFERENCE)
     ?.let { runCatching { TabCodec.parse(it) }.getOrNull() }
@@ -85,12 +84,12 @@ private enum class MarkerPlacement { BAR, REPEAT_START, REPEAT_END }
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun TablatureApp(initialDocument: TabDocument? = null) {
+fun TablatureApp(initialDocument: TabDocument? = null, persistLastTabDocument: Boolean = true) {
     var document by remember {
         mutableStateOf(initialDocument ?: restoreLastTabDocument() ?: TabDocument(listOf(64, 59, 55, 50, 45, 40), emptyList()))
     }
-    LaunchedEffect(document) {
-        PlatformPreferences.put(LAST_TAB_DOCUMENT_PREFERENCE, TabCodec.encodeInternal(document))
+    LaunchedEffect(document, persistLastTabDocument) {
+        if (persistLastTabDocument) PlatformPreferences.put(LAST_TAB_DOCUMENT_PREFERENCE, TabCodec.encodeInternal(document))
     }
     var selectedEvent by remember { mutableIntStateOf(-1) }
     var selectedString by remember { mutableIntStateOf(-1) }

@@ -3,6 +3,8 @@ package org.tablatureanalyzer.app
 
 import androidx.compose.runtime.Composable
 
+internal const val LAST_TAB_DOCUMENT_PREFERENCE = "lastTabDocument"
+
 internal expect val IsAndroidPlatform: Boolean
 
 @Composable
