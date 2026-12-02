@@ -21,6 +21,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -48,6 +49,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -275,6 +277,7 @@ fun TablatureApp(
                             modifier = Modifier.width(90.dp),
                             enabled = editMode,
                             label = { Text("BPM") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true
                         )
                         if (!phoneLayout) PlatformMidiPlayerButton(document, durationEditedEventIndex.takeIf { page == 0 && it >= 0 }, durationPreviewRequestId, playheadEventIndex, selectedPlaybackRange, playbackResetRequestId) { eventIndex -> playingEventIndex = eventIndex ?: -1 }
@@ -313,6 +316,7 @@ fun TablatureApp(
                             },
                             modifier = Modifier.width(92.dp),
                             label = { Text("BPM") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true
                         )
                         OutlinedButton(onClick = { playheadEventIndex = 0; selectedPlaybackRange = null }) { Text("⏮ Start") }
@@ -1208,7 +1212,8 @@ private fun EditorPage(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedTextField(transposeSemitones, { raw ->
                             transposeSemitones = raw.filterIndexed { index, char -> char.isDigit() || index == 0 && char == '-' }.take(3)
-                        }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true)
+                        }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberSigned))
                         Button(
                             enabled = selectedNotePositions.isNotEmpty() && transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
                             onClick = {
@@ -1245,7 +1250,8 @@ private fun EditorPage(
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedTextField(transposeSemitones, { raw ->
                                     transposeSemitones = raw.filterIndexed { index, char -> char.isDigit() || index == 0 && char == '-' }.take(3)
-                                }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true)
+                                }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberSigned))
                                 Button(
                                     enabled = selectedNotePositions.isNotEmpty() && transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
                                     onClick = {
