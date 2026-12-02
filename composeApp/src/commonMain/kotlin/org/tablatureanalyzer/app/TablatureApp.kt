@@ -1488,17 +1488,29 @@ private fun EditorPage(
                         .padding(if (document.events.isEmpty()) 10.dp else 16.dp)
                 ) {
                     if (document.events.isEmpty()) {
+                        val density = LocalDensity.current
+                        val maximumStringGap = when {
+                            phoneLayout -> 36.dp
+                            tabletLayout -> 48.dp
+                            else -> 64.dp
+                        }
+                        val expectedSystems = if (editMode) 2 else 1
+                        val visibleStaffHeight = with(density) {
+                            (staffViewportHeightPx.toFloat() - controlsSheetMaxHeight.toPx()).coerceAtLeast(0f).toDp()
+                        }
+                        val emptyStringGap = ((visibleStaffHeight / expectedSystems - 52.dp) /
+                            (document.tuning.size - 1).coerceAtLeast(1)).coerceIn(tabStringGap, maximumStringGap)
                         Canvas(
-                                Modifier.fillMaxWidth().height(maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1)))
+                                Modifier.fillMaxWidth().height(maxOf(tabSystemMinHeight, 52.dp + emptyStringGap * (document.tuning.size - 1)))
                                     .background(paper, RoundedCornerShape(12.dp))
                                     .testTag("tablature-score")
                                     .semantics {
                                         contentDescription = scoreContentDescription
                                     }
-                                    .pointerInput(editMode, selectMode, markerPlacement, selectedLengthCode, entryFret, document.tuning) {
+                                    .pointerInput(editMode, selectMode, markerPlacement, selectedLengthCode, entryFret, document.tuning, emptyStringGap) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
-                                            val string = ((down.position.y - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                            val string = ((down.position.y - 26.dp.toPx()) / emptyStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                             val left = 38.dp.toPx()
                                             val columnGap = 62.dp.toPx()
                                             val event = (((down.position.x - left) / columnGap).roundToInt() - 1).coerceAtLeast(0)
@@ -1538,7 +1550,7 @@ private fun EditorPage(
                                         }
                                     }
                             ) {
-                                val rowGap = tabStringGap.toPx()
+                                val rowGap = emptyStringGap.toPx()
                                 val left = 38.dp.toPx()
                                 document.tuning.forEachIndexed { string, _ ->
                                     val y = 26.dp.toPx() + rowGap * string
