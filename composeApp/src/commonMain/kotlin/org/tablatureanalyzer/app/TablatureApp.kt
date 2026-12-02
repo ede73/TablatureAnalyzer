@@ -1297,11 +1297,11 @@ private fun EditorPage(
         drawerContent = {
             if ((phoneLayout && !phoneLandscape) || tabletLayout) {
                 ModalDrawerSheet(
-                    modifier = Modifier.fillMaxHeight().widthIn(max = if (tabletLayout) 420.dp else 320.dp),
+                    modifier = Modifier.heightIn(max = 520.dp).widthIn(max = if (tabletLayout) 420.dp else 320.dp),
                     drawerContainerColor = surface
                 ) {
                     Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+                        Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
