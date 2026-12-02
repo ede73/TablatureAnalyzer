@@ -219,6 +219,7 @@ fun TablatureApp(
             val tabletLayout = IsAndroidPlatform && !phoneLayout
             val tabletLandscape = tabletLayout && maxWidth > maxHeight
             val appStringGap = if (phoneLayout) 20.dp else 32.dp
+            val tabControlsMaxHeight = (maxHeight * 0.42f).coerceAtMost(if (tabletLayout) 560.dp else 440.dp)
             fun requestNewTab() {
                 val hasContent = document.events.isNotEmpty() ||
                     document.tempoChanges != listOf(TabTempoChange(0, 120)) ||
@@ -422,6 +423,7 @@ fun TablatureApp(
                     tabletLayout = tabletLayout,
                     selectedPlaybackRange = selectedPlaybackRange,
                     openControlsRequest = openTabControlsRequest,
+                    controlsSheetMaxHeight = if ((phoneLayout && !phoneLandscape) || tabletLayout) tabControlsMaxHeight else 0.dp,
                     fileActions = { FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { editorFileActions() } },
                     historyActions = editorHistoryActions,
                     phonePlaybackButton = phonePlaybackButton,
@@ -851,6 +853,7 @@ private fun EditorPage(
     tabletLayout: Boolean,
     selectedPlaybackRange: IntRange?,
     openControlsRequest: Int,
+    controlsSheetMaxHeight: Dp,
     fileActions: @Composable () -> Unit,
     historyActions: @Composable () -> Unit,
     phonePlaybackButton: @Composable () -> Unit,
@@ -970,6 +973,7 @@ private fun EditorPage(
     val editorFocusRequester = remember { FocusRequester() }
     val staffScrollState = rememberScrollState()
     var staffViewportTopOnScreen by remember { mutableFloatStateOf(0f) }
+    var staffViewportHeightPx by remember { mutableIntStateOf(0) }
     var staffCanvasTopOnScreen by remember { mutableFloatStateOf(0f) }
     val anticipationGlow = remember { Animatable(0f) }
     val nextPlaybackEventIndex = remember(document.events, playingEventIndex) {
@@ -1297,7 +1301,7 @@ private fun EditorPage(
         drawerContent = {
             if ((phoneLayout && !phoneLandscape) || tabletLayout) {
                 ModalDrawerSheet(
-                    modifier = Modifier.heightIn(max = 520.dp).widthIn(max = if (tabletLayout) 420.dp else 320.dp),
+                    modifier = Modifier.heightIn(max = 400.dp).widthIn(max = if (tabletLayout) 420.dp else 320.dp),
                     drawerContainerColor = surface
                 ) {
                     Column(
@@ -1328,9 +1332,7 @@ private fun EditorPage(
     }
     val tabPullupControls: @Composable ColumnScope.() -> Unit = {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val availableHeight = maxHeight.takeIf { it != Dp.Infinity } ?: 800.dp
-            val maxSheetHeight = (availableHeight * 0.48f).coerceAtMost(if (tabletLayout) 560.dp else 440.dp)
-            Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight).verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().heightIn(max = controlsSheetMaxHeight).verticalScroll(rememberScrollState())) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     phonePlaybackButton()
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1479,7 +1481,10 @@ private fun EditorPage(
                 Column(
                     Modifier.fillMaxWidth().weight(1f)
                         .verticalScroll(staffScrollState)
-                        .onGloballyPositioned { staffViewportTopOnScreen = it.positionInRoot().y }
+                        .onGloballyPositioned {
+                            staffViewportTopOnScreen = it.positionInRoot().y
+                            staffViewportHeightPx = it.size.height
+                        }
                         .padding(if (document.events.isEmpty()) 10.dp else 16.dp)
                 ) {
                     if (document.events.isEmpty()) {
@@ -1553,7 +1558,22 @@ private fun EditorPage(
                             val columnsPerSystem = ((constraints.maxWidth.toFloat() - leftPx - with(density) { 8.dp.toPx() }) / colGapPx).toInt().coerceAtLeast(1)
                             val scoreSystems = ((document.events.size + columnsPerSystem - 1) / columnsPerSystem).coerceAtLeast(1)
                             val systems = scoreSystems + if (editMode) 1 else 0
-                            val systemHeight = maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1))
+                            val baseGapPx = with(density) { tabStringGap.toPx() }
+                            val maximumGapPx = with(density) {
+                                when {
+                                    phoneLayout -> 36.dp.toPx()
+                                    tabletLayout -> 48.dp.toPx()
+                                    else -> 64.dp.toPx()
+                                }
+                            }
+                            val controlsHeightPx = with(density) { controlsSheetMaxHeight.toPx() }
+                            val visibleStaffHeightPx = (staffViewportHeightPx.toFloat() - controlsHeightPx).coerceAtLeast(0f)
+                            val stringGapPx = (
+                                (visibleStaffHeightPx / systems - with(density) { 52.dp.toPx() }) /
+                                    (document.tuning.size - 1).coerceAtLeast(1)
+                                ).coerceIn(baseGapPx, maximumGapPx)
+                            val stringGap = with(density) { stringGapPx.toDp() }
+                            val systemHeight = maxOf(tabSystemMinHeight, 52.dp + stringGap * (document.tuning.size - 1))
                             LaunchedEffect(playingEventIndex, columnsPerSystem, systemHeight) {
                                 val activeSystem = if (playingEventIndex < 0) -1 else (playingEventIndex / columnsPerSystem).coerceIn(0, systems - 1)
                                 if (activeSystem >= 0) {
@@ -1615,9 +1635,9 @@ private fun EditorPage(
                                             else -> rawEvent.coerceIn(0, document.events.lastIndex.coerceAtLeast(0))
                                         }
                                         val localY = down.position.y - system * systemHeight.toPx()
-                                        val startString = ((localY - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                        val startString = ((localY - 26.dp.toPx()) / stringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                         if (editMode && downEvent.buttons.isSecondaryPressed) {
-                                            val hit = nearestNoteAt(document, down.position, systemHeight.toPx(), leftPx, colGapPx, columnsPerSystem, 26.dp.toPx(), tabStringGap.toPx(), 22.dp.toPx())
+                                            val hit = nearestNoteAt(document, down.position, systemHeight.toPx(), leftPx, colGapPx, columnsPerSystem, 26.dp.toPx(), stringGap.toPx(), 22.dp.toPx())
                                             if (hit != null) {
                                                 selectedBarEvent = -1
                                                 selectedNotes = setOf(hit)
@@ -1670,7 +1690,7 @@ private fun EditorPage(
                                             val eventSystem = eventIndex / columnsPerSystem
                                             val local = eventIndex % columnsPerSystem
                                             val x = leftPx + colGapPx * (local + 1)
-                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + tabStringGap.toPx() * ((document.tuning.size - 1) / 2f)
+                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + stringGap.toPx() * ((document.tuning.size - 1) / 2f)
                                             kotlin.math.abs(down.position.x - x) <= 18.dp.toPx() && kotlin.math.abs(down.position.y - y) <= 24.dp.toPx()
                                         }
                                         if (clickedRestEvent != null) {
@@ -1753,7 +1773,7 @@ private fun EditorPage(
                                                 (delta.x / 20.dp.toPx()).roundToInt()
                                             } else 0
                                             groupDragStringDelta = if (kotlin.math.abs(delta.y) >= kotlin.math.abs(delta.x)) {
-                                                (delta.y / tabStringGap.toPx()).roundToInt()
+                                                (delta.y / stringGap.toPx()).roundToInt()
                                             } else 0
                                         }
                                         var crossedTouchSlop = false
@@ -1784,7 +1804,7 @@ private fun EditorPage(
                                                 val targetLocalY = change.position.y - targetSystem * systemHeight.toPx()
                                                 val horizontalDrag = kotlin.math.abs(noteDragDelta.x) > kotlin.math.abs(noteDragDelta.y)
                                                 dragTargetString = if (!horizontalDrag) {
-                                                    ((targetLocalY - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                                    ((targetLocalY - 26.dp.toPx()) / stringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                                 } else startString
                                                 val originalFret = document.events.getOrNull(startEvent)?.frets?.getOrNull(startString)
                                                 val fretDelta = (noteDragDelta.x / 20.dp.toPx()).roundToInt()
@@ -1852,7 +1872,7 @@ private fun EditorPage(
                                                 noteDragDelta = change.position - down.position
                                                 val targetSystem = (change.position.y / systemHeight.toPx()).toInt().coerceIn(0, systems - 1)
                                                 val targetLocalY = change.position.y - targetSystem * systemHeight.toPx()
-                                                val target = ((targetLocalY - 26.dp.toPx()) / tabStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                                val target = ((targetLocalY - 26.dp.toPx()) / stringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                                 val horizontalDrag = kotlin.math.abs(noteDragDelta.x) > kotlin.math.abs(noteDragDelta.y)
                                                 dragTargetString = if (horizontalDrag) startString else target
                                                 val originalFret = document.events.getOrNull(startEvent)?.frets?.getOrNull(startString)
@@ -1899,7 +1919,7 @@ private fun EditorPage(
                                                     val x = leftPx + colGapPx * (local + 1)
                                                     event.frets.mapIndexedNotNull { stringIndex, fret ->
                                                         if (fret == null) null else {
-                                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + tabStringGap.toPx() * stringIndex
+                                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + stringGap.toPx() * stringIndex
                                                             NotePosition(eventIndex, stringIndex).takeIf { pointInPolygon(Offset(x, y), lassoPoints) }
                                                         }
                                                     }
@@ -1925,7 +1945,7 @@ private fun EditorPage(
                                                     val x = leftPx + colGapPx * (local + 1)
                                                     event.frets.mapIndexedNotNull { stringIndex, fret ->
                                                         if (fret == null) null else {
-                                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + tabStringGap.toPx() * stringIndex
+                                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + stringGap.toPx() * stringIndex
                                                             NotePosition(eventIndex, stringIndex).takeIf { x in rect.left..rect.right && y in rect.top..rect.bottom }
                                                         }
                                                     }
@@ -1938,7 +1958,7 @@ private fun EditorPage(
                                     }
                                 }) {
                                 val systemHeightPx = systemHeight.toPx()
-                                val rowGap = tabStringGap.toPx()
+                                val rowGap = stringGap.toPx()
                                 val left = leftPx
                                 repeat(systems) { system ->
                                     val top = system * systemHeightPx

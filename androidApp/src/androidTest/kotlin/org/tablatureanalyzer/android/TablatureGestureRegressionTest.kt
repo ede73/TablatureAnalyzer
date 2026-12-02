@@ -55,13 +55,14 @@ class TablatureGestureRegressionTest {
 
         compose.onNodeWithText("Select notes").performClick()
 
-        score.performTouchInput { drawEllipseAround(100.dp.toPx(), 126.dp.toPx()) }
+        // Populated edit mode fits string spacing to the visible score area.
+        score.performTouchInput { drawEllipseAround(100.dp.toPx(), 150.dp.toPx()) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 1 selected")
 
         score.performTouchInput { click(Offset(285.dp.toPx(), 126.dp.toPx())) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 0 selected")
 
-        score.performTouchInput { click(Offset(100.dp.toPx(), 126.dp.toPx())) }
+        score.performTouchInput { click(Offset(100.dp.toPx(), 150.dp.toPx())) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 1 selected")
     }
 
