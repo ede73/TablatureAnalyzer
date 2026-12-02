@@ -219,7 +219,11 @@ fun TablatureApp(
             val tabletLayout = IsAndroidPlatform && !phoneLayout
             val tabletLandscape = tabletLayout && maxWidth > maxHeight
             val appStringGap = if (phoneLayout) 20.dp else 32.dp
-            val tabControlsMaxHeight = (maxHeight * 0.42f).coerceAtMost(if (tabletLayout) 560.dp else 440.dp)
+            val tabControlsMaxHeight = if (tabletLandscape) {
+                (maxHeight - 32.dp).coerceAtLeast(0.dp)
+            } else {
+                (maxHeight * 0.42f).coerceAtMost(if (tabletLayout) 560.dp else 440.dp)
+            }
             fun requestNewTab() {
                 val hasContent = document.events.isNotEmpty() ||
                     document.tempoChanges != listOf(TabTempoChange(0, 120)) ||
@@ -421,6 +425,7 @@ fun TablatureApp(
                     phoneLayout = phoneLayout,
                     phoneLandscape = phoneLandscape,
                     tabletLayout = tabletLayout,
+                    tabletLandscape = tabletLandscape,
                     selectedPlaybackRange = selectedPlaybackRange,
                     openControlsRequest = openTabControlsRequest,
                     controlsSheetMaxHeight = if ((phoneLayout && !phoneLandscape) || tabletLayout) tabControlsMaxHeight else 0.dp,
@@ -851,6 +856,7 @@ private fun EditorPage(
     phoneLayout: Boolean,
     phoneLandscape: Boolean,
     tabletLayout: Boolean,
+    tabletLandscape: Boolean,
     selectedPlaybackRange: IntRange?,
     openControlsRequest: Int,
     controlsSheetMaxHeight: Dp,
@@ -992,6 +998,7 @@ private fun EditorPage(
         }
     }
     val mobileControlsDrawer = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val tabletLandscapeControlsDrawer = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
     var showLandscapeControls by remember { mutableStateOf(initialControlsExpanded && phoneLandscape) }
     LaunchedEffect(openControlsRequest) {
@@ -1327,12 +1334,12 @@ private fun EditorPage(
     val tabControlsSheetPeekHeight = if (tabletLayout) 64.dp else 72.dp
     val tabControlsSheetState = rememberBottomSheetScaffoldState()
     val tabControlsVisibleHeight = when {
-        controlsSheetMaxHeight <= 0.dp -> 0.dp
+        controlsSheetMaxHeight <= 0.dp || tabletLandscape -> 0.dp
         tabControlsSheetState.bottomSheetState.currentValue == SheetValue.Expanded -> controlsSheetMaxHeight
         else -> tabControlsSheetPeekHeight
     }
-    LaunchedEffect(initialControlsExpanded, phoneLandscape, tabletLayout) {
-        if (initialControlsExpanded && !phoneLandscape && (phoneLayout || tabletLayout)) {
+    LaunchedEffect(initialControlsExpanded, phoneLandscape, tabletLayout, tabletLandscape) {
+        if (initialControlsExpanded && !phoneLandscape && !tabletLandscape && (phoneLayout || tabletLayout)) {
             tabControlsSheetState.bottomSheetState.expand()
         }
     }
@@ -1496,9 +1503,9 @@ private fun EditorPage(
                     if (document.events.isEmpty()) {
                         val density = LocalDensity.current
                         val maximumStringGap = when {
-                            phoneLayout -> 44.dp
-                            tabletLayout -> 48.dp
-                            else -> 64.dp
+                            phoneLayout -> if (editMode) 44.dp else 96.dp
+                            tabletLayout -> if (editMode) 48.dp else 96.dp
+                            else -> if (editMode) 64.dp else 80.dp
                         }
                         val expectedSystems = if (editMode) 2 else 1
                         val visibleStaffHeight = with(density) {
@@ -1579,9 +1586,9 @@ private fun EditorPage(
                             val baseGapPx = with(density) { tabStringGap.toPx() }
                             val maximumGapPx = with(density) {
                                 when {
-                                    phoneLayout -> 44.dp.toPx()
-                                    tabletLayout -> 48.dp.toPx()
-                                    else -> 64.dp.toPx()
+                                    phoneLayout -> (if (editMode) 44.dp else 96.dp).toPx()
+                                    tabletLayout -> (if (editMode) 48.dp else 96.dp).toPx()
+                                    else -> (if (editMode) 64.dp else 80.dp).toPx()
                                 }
                             }
                             val controlsHeightPx = with(density) { tabControlsVisibleHeight.toPx() }
@@ -2260,7 +2267,7 @@ private fun EditorPage(
         }
         if (!phoneLayout && !tabletLayout) editorActions()
     }
-    if ((phoneLayout && !phoneLandscape) || tabletLayout) {
+    if ((phoneLayout && !phoneLandscape) || (tabletLayout && !tabletLandscape)) {
         BottomSheetScaffold(
             scaffoldState = tabControlsSheetState,
             sheetPeekHeight = tabControlsSheetPeekHeight,
@@ -2280,6 +2287,53 @@ private fun EditorPage(
             sheetContent = tabPullupControls
         ) { innerPadding ->
             Column(Modifier.fillMaxSize().padding(innerPadding), content = tabScreenContent)
+        }
+    } else if (tabletLandscape) {
+        DismissibleNavigationDrawer(
+            drawerState = tabletLandscapeControlsDrawer,
+            gesturesEnabled = true,
+            drawerContent = {
+                DismissibleDrawerSheet(
+                    modifier = Modifier.widthIn(max = 420.dp),
+                    drawerContainerColor = surface
+                ) {
+                    Column(
+                        Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Tab controls", Modifier.weight(1f), color = ink, fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = { coroutineScope.launch { tabletLandscapeControlsDrawer.close() } }) {
+                                Text("Done")
+                            }
+                        }
+                        tabPullupControls()
+                    }
+                }
+            }
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.fillMaxSize().padding(start = 28.dp),
+                    content = tabScreenContent
+                )
+                Box(
+                    Modifier.align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .width(24.dp)
+                        .clickable { coroutineScope.launch { tabletLandscapeControlsDrawer.open() } }
+                        .semantics { contentDescription = "Pull out Tab controls" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier.width(4.dp).height(56.dp)
+                            .background(green, RoundedCornerShape(4.dp))
+                    )
+                }
+            }
         }
     } else {
         Column(Modifier.fillMaxSize(), content = tabScreenContent)

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -45,6 +46,8 @@ class TablatureGestureRegressionTest {
         }
 
         val score = compose.onNodeWithTag("tablature-score")
+        val controlsHandle = compose.onAllNodesWithContentDescription("Pull out Tab controls")
+        if (controlsHandle.fetchSemanticsNodes().isNotEmpty()) controlsHandle[0].performClick()
         compose.onNodeWithContentDescription("Edit mode").performClick()
 
         score.performTouchInput { click(Offset(100.dp.toPx(), 114.dp.toPx())) }
