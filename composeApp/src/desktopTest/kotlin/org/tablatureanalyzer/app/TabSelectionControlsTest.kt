@@ -49,7 +49,7 @@ class TabSelectionControlsTest {
         onNodeWithText("Select notes").performClick()
         onNodeWithText("Select mode on").assertIsDisplayed()
         onNodeWithTag("tablature-score").performTouchInput {
-            click(Offset(100.dp.toPx(), 154.dp.toPx()))
+            click(Offset(100.dp.toPx(), 66.dp.toPx()))
         }
         onNodeWithTag("tablature-score")
             .assertContentDescriptionEquals("Tablature score: 2 notes, 1 selected")

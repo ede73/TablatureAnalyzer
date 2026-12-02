@@ -893,8 +893,8 @@ private fun EditorPage(
     val onDeleteNotes = actions.onDeleteNotes
     val onGroupTransform = actions.onGroupTransform
     val textMeasurer = rememberTextMeasurer()
-    val tabStringGap = if (phoneLayout) 20.dp else 32.dp
-    val tabSystemMinHeight = if (phoneLayout) 152.dp else 206.dp
+    val tabStringGap = 18.dp
+    val tabSystemMinHeight = 142.dp
     var dragTargetString by remember { mutableIntStateOf(-1) }
     var dragTargetFret by remember { mutableIntStateOf(-1) }
     var groupDragActive by remember { mutableStateOf(false) }
@@ -1501,20 +1501,13 @@ private fun EditorPage(
                         .padding(if (document.events.isEmpty()) 10.dp else 16.dp)
                 ) {
                     if (document.events.isEmpty()) {
-                        val density = LocalDensity.current
-                        val maximumStringGap = when {
-                            phoneLayout -> if (editMode) 44.dp else 96.dp
-                            tabletLayout -> if (editMode) 48.dp else 96.dp
-                            else -> if (editMode) 64.dp else 80.dp
-                        }
-                        val expectedSystems = if (editMode) 2 else 1
-                        val visibleStaffHeight = with(density) {
-                            (staffViewportHeightPx.toFloat() - tabControlsVisibleHeight.toPx()).coerceAtLeast(0f).toDp()
-                        }
-                        val emptyStringGap = ((visibleStaffHeight / expectedSystems - 52.dp) /
-                            (document.tuning.size - 1).coerceAtLeast(1)).coerceIn(tabStringGap, maximumStringGap)
+                        val emptyStringGap = tabStringGap
+                        val emptySystemHeight = maxOf(tabSystemMinHeight, 52.dp + emptyStringGap * (document.tuning.size - 1))
+                        val emptySystems = if (tabletLandscape) {
+                            (staffViewportHeightPx / with(LocalDensity.current) { emptySystemHeight.roundToPx() }).coerceIn(1, 4)
+                        } else 1
                         Canvas(
-                                Modifier.fillMaxWidth().height(maxOf(tabSystemMinHeight, 52.dp + emptyStringGap * (document.tuning.size - 1)))
+                                Modifier.fillMaxWidth().height(emptySystemHeight * emptySystems)
                                     .background(paper, RoundedCornerShape(12.dp))
                                     .testTag("tablature-score")
                                     .semantics {
@@ -1523,10 +1516,15 @@ private fun EditorPage(
                                     .pointerInput(editMode, selectMode, markerPlacement, selectedLengthCode, entryFret, document.tuning, emptyStringGap) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
-                                            val string = ((down.position.y - 26.dp.toPx()) / emptyStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                            val systemHeightPx = emptySystemHeight.toPx()
+                                            val system = (down.position.y / systemHeightPx).toInt().coerceIn(0, emptySystems - 1)
+                                            val localY = down.position.y - system * systemHeightPx
+                                            val string = ((localY - 26.dp.toPx()) / emptyStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                             val left = 38.dp.toPx()
                                             val columnGap = 62.dp.toPx()
-                                            val event = (((down.position.x - left) / columnGap).roundToInt() - 1).coerceAtLeast(0)
+                                            val columnsPerSystem = ((size.width - left - 8.dp.toPx()) / columnGap).toInt().coerceAtLeast(1)
+                                            val localEvent = (((down.position.x - left) / columnGap).roundToInt() - 1).coerceIn(0, columnsPerSystem - 1)
+                                            val event = system * columnsPerSystem + localEvent
                                             val pastSlop = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
                                             if (pastSlop == null) {
                                                 onSetPlaybackStart(event)
@@ -1563,12 +1561,17 @@ private fun EditorPage(
                                         }
                                     }
                             ) {
+                                val systemHeightPx = emptySystemHeight.toPx()
                                 val rowGap = emptyStringGap.toPx()
                                 val left = 38.dp.toPx()
-                                document.tuning.forEachIndexed { string, _ ->
-                                    val y = 26.dp.toPx() + rowGap * string
-                                    drawLine(stringLine, Offset(left, y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 1.7f)
-                                    drawText(textMeasurer, stringLabel(document.activePart, string, naming), Offset(5f, y - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 12.sp))
+                                repeat(emptySystems) { system ->
+                                    val top = system * systemHeightPx
+                                    if (system > 0) drawLine(muted.copy(alpha = 0.22f), Offset(0f, top), Offset(size.width, top), 1f)
+                                    document.tuning.forEachIndexed { string, _ ->
+                                        val y = top + 26.dp.toPx() + rowGap * string
+                                        drawLine(stringLine, Offset(left, y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 1.7f)
+                                        drawText(textMeasurer, stringLabel(document.activePart, string, naming), Offset(5f, y - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 12.sp))
+                                    }
                                 }
                             }
                     } else {
@@ -1582,23 +1585,12 @@ private fun EditorPage(
                             val leftPx = with(density) { 38.dp.toPx() }
                             val columnsPerSystem = ((constraints.maxWidth.toFloat() - leftPx - with(density) { 8.dp.toPx() }) / colGapPx).toInt().coerceAtLeast(1)
                             val scoreSystems = ((document.events.size + columnsPerSystem - 1) / columnsPerSystem).coerceAtLeast(1)
-                            val systems = scoreSystems + if (editMode) 1 else 0
-                            val baseGapPx = with(density) { tabStringGap.toPx() }
-                            val maximumGapPx = with(density) {
-                                when {
-                                    phoneLayout -> (if (editMode) 44.dp else 96.dp).toPx()
-                                    tabletLayout -> (if (editMode) 48.dp else 96.dp).toPx()
-                                    else -> (if (editMode) 64.dp else 80.dp).toPx()
-                                }
-                            }
-                            val controlsHeightPx = with(density) { tabControlsVisibleHeight.toPx() }
-                            val visibleStaffHeightPx = (staffViewportHeightPx.toFloat() - controlsHeightPx).coerceAtLeast(0f)
-                            val stringGapPx = (
-                                (visibleStaffHeightPx / systems - with(density) { 52.dp.toPx() }) /
-                                    (document.tuning.size - 1).coerceAtLeast(1)
-                                ).coerceIn(baseGapPx, maximumGapPx)
-                            val stringGap = with(density) { stringGapPx.toDp() }
-                            val systemHeight = maxOf(tabSystemMinHeight, 52.dp + stringGap * (document.tuning.size - 1))
+                            val systemHeight = maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1))
+                            val visibleSystems = if (tabletLandscape) {
+                                (staffViewportHeightPx / with(density) { systemHeight.roundToPx() }).coerceIn(1, 4)
+                            } else 1
+                            val systems = maxOf(scoreSystems + if (editMode) 1 else 0, visibleSystems)
+                            val stringGap = tabStringGap
                             LaunchedEffect(playingEventIndex, columnsPerSystem, systemHeight) {
                                 val activeSystem = if (playingEventIndex < 0) -1 else (playingEventIndex / columnsPerSystem).coerceIn(0, systems - 1)
                                 if (activeSystem >= 0) {
