@@ -27,9 +27,11 @@ dependencies {
     implementation(project(":composeApp"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3:1.5.0")
+    debugImplementation("androidx.compose.ui:ui-tooling-preview:1.10.0")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.10.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    debugImplementation("androidx.compose.ui:ui-tooling:1.10.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.10.0")
 }

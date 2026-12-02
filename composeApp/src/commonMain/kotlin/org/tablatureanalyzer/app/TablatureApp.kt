@@ -84,7 +84,12 @@ private enum class MarkerPlacement { BAR, REPEAT_START, REPEAT_END }
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun TablatureApp(initialDocument: TabDocument? = null, persistLastTabDocument: Boolean = true) {
+fun TablatureApp(
+    initialDocument: TabDocument? = null,
+    persistLastTabDocument: Boolean = true,
+    initialEditMode: Boolean = false,
+    initialControlsExpanded: Boolean = false
+) {
     var document by remember {
         mutableStateOf(initialDocument ?: restoreLastTabDocument() ?: TabDocument(listOf(64, 59, 55, 50, 45, 40), emptyList()))
     }
@@ -94,7 +99,7 @@ fun TablatureApp(initialDocument: TabDocument? = null, persistLastTabDocument: B
     var selectedEvent by remember { mutableIntStateOf(-1) }
     var selectedString by remember { mutableIntStateOf(-1) }
     var playheadEventIndex by remember { mutableIntStateOf(0) }
-    var editMode by remember { mutableStateOf(false) }
+    var editMode by remember { mutableStateOf(initialEditMode) }
     var selectionClipboard by remember { mutableStateOf<TabNoteClipboard?>(null) }
     var playbackResetRequestId by remember { mutableIntStateOf(0) }
     var selectedPlaybackRange by remember { mutableStateOf<IntRange?>(null) }
@@ -420,6 +425,7 @@ fun TablatureApp(initialDocument: TabDocument? = null, persistLastTabDocument: B
                     phonePlaybackButton = phonePlaybackButton,
                     phonePlaybackOptions = phonePlaybackOptions,
                     phoneRecordingControls = phoneRecordingControls,
+                    initialControlsExpanded = initialControlsExpanded,
                     actions = EditorPageActions(
                         onSelectPart = { partId ->
                             if (partId != document.activePart.id) {
@@ -848,6 +854,7 @@ private fun EditorPage(
     phonePlaybackButton: @Composable () -> Unit,
     phonePlaybackOptions: @Composable () -> Unit,
     phoneRecordingControls: @Composable () -> Unit,
+    initialControlsExpanded: Boolean,
     actions: EditorPageActions,
 ) {
     val onSelectPart = actions.onSelectPart
@@ -979,7 +986,7 @@ private fun EditorPage(
     }
     val mobileControlsDrawer = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
-    var showLandscapeControls by remember { mutableStateOf(false) }
+    var showLandscapeControls by remember { mutableStateOf(initialControlsExpanded && phoneLandscape) }
     LaunchedEffect(openControlsRequest) {
         if (phoneLandscape && openControlsRequest > 0) showLandscapeControls = true
         else if (phoneLayout && openControlsRequest > 0) mobileControlsDrawer.open()
@@ -1309,6 +1316,11 @@ private fun EditorPage(
         }
     ) {
     val tabControlsSheetState = rememberBottomSheetScaffoldState()
+    LaunchedEffect(initialControlsExpanded, phoneLandscape, tabletLayout) {
+        if (initialControlsExpanded && !phoneLandscape && (phoneLayout || tabletLayout)) {
+            tabControlsSheetState.bottomSheetState.expand()
+        }
+    }
     val tabPullupControls: @Composable ColumnScope.() -> Unit = {
         Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState())) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
