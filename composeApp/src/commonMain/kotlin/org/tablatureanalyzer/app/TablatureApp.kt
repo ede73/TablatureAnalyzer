@@ -1003,43 +1003,58 @@ private fun EditorPage(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = if (compactMobileControls) Arrangement.spacedBy(6.dp) else Arrangement.SpaceEvenly,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
+                        maxItemsInEachRow = Int.MAX_VALUE,
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (selectedNotePositions.isNotEmpty()) {
-                            OutlinedButton(onClick = { onCopyNotes(selectedNotePositions) }) { Text("Copy") }
-                            OutlinedButton(onClick = {
-                                onCutNotes(selectedNotePositions)
-                                selectedNotes = emptySet()
-                            }) { Text("Cut") }
-                        }
-                        if (noteClipboardCanPaste) {
-                            OutlinedButton(onClick = {
-                                selectedNotes = onPasteNotes(selectionClipboard!!, playheadEventIndex)
-                            }) { Text("Paste notes") }
-                        }
-                        if (compactMobileControls) {
-                            listOf(
-                                MarkerPlacement.BAR to "Place bar line",
-                                MarkerPlacement.REPEAT_START to "Place repeat start",
-                                MarkerPlacement.REPEAT_END to "Place repeat end"
-                            ).forEach { (marker, label) ->
-                                IconButton(
-                                    onClick = { markerPlacement = if (markerPlacement == marker) null else marker },
-                                    modifier = Modifier.size(44.dp)
-                                        .background(if (markerPlacement == marker) selection else Color.Transparent, RoundedCornerShape(10.dp))
-                                        .semantics { contentDescription = label }
-                                ) { TabMarkerActionIcon(marker) }
+                        if (!compactMobileControls) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                                if (selectedNotePositions.isNotEmpty()) {
+                                    OutlinedButton(onClick = { onCopyNotes(selectedNotePositions) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("Copy") }
+                                    OutlinedButton(onClick = {
+                                        onCutNotes(selectedNotePositions)
+                                        selectedNotes = emptySet()
+                                    }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("Cut") }
+                                }
+                                if (noteClipboardCanPaste) {
+                                    OutlinedButton(onClick = {
+                                        selectedNotes = onPasteNotes(selectionClipboard!!, playheadEventIndex)
+                                    }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("Paste") }
+                                }
+                                if (notePositionsToDelete.isNotEmpty()) {
+                                    OutlinedButton(onClick = deleteSelectedNotes, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                                        Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete ${notePositionsToDelete.size}")
+                                    }
+                                }
+                                if (selectedNotes.size > 1) {
+                                    OutlinedButton(onClick = { selectedNotes = onMoveDirection(selectedNotes, 1) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.semantics { contentDescription = "Move selection down one string" }) { Text("Move ↓") }
+                                    OutlinedButton(onClick = { selectedNotes = onMoveDirection(selectedNotes, -1) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.semantics { contentDescription = "Move selection up one string" }) { Text("Move ↑") }
+                                }
                             }
                         } else {
-                            OutlinedButton(onClick = {
-                                markerPlacement = if (markerPlacement == MarkerPlacement.BAR) null else MarkerPlacement.BAR
-                            }) { Text(if (markerPlacement == MarkerPlacement.BAR) "Place bar line…" else "Place bar line") }
-                            OutlinedButton(onClick = {
-                                markerPlacement = if (markerPlacement == MarkerPlacement.REPEAT_START) null else MarkerPlacement.REPEAT_START
-                            }) { Text(if (markerPlacement == MarkerPlacement.REPEAT_START) "Place repeat start…" else "Repeat start") }
-                            OutlinedButton(onClick = {
-                                markerPlacement = if (markerPlacement == MarkerPlacement.REPEAT_END) null else MarkerPlacement.REPEAT_END
-                            }) { Text(if (markerPlacement == MarkerPlacement.REPEAT_END) "Place repeat end…" else "Repeat end") }
+                            if (selectedNotePositions.isNotEmpty()) {
+                                OutlinedButton(onClick = { onCopyNotes(selectedNotePositions) }) { Text("Copy") }
+                                OutlinedButton(onClick = {
+                                    onCutNotes(selectedNotePositions)
+                                    selectedNotes = emptySet()
+                                }) { Text("Cut") }
+                            }
+                            if (noteClipboardCanPaste) {
+                                OutlinedButton(onClick = {
+                                    selectedNotes = onPasteNotes(selectionClipboard!!, playheadEventIndex)
+                                }) { Text("Paste notes") }
+                            }
+                        }
+                        listOf(
+                            MarkerPlacement.BAR to "Place bar line",
+                            MarkerPlacement.REPEAT_START to "Repeat start",
+                            MarkerPlacement.REPEAT_END to "Repeat end"
+                        ).forEach { (marker, label) ->
+                            IconButton(
+                                onClick = { markerPlacement = if (markerPlacement == marker) null else marker },
+                                modifier = Modifier.size(if (compactMobileControls) 44.dp else 40.dp)
+                                    .background(if (markerPlacement == marker) selection else Color.Transparent, RoundedCornerShape(10.dp))
+                                    .semantics { contentDescription = label }
+                            ) { TabMarkerActionIcon(marker) }
                         }
                         document.events.getOrNull(selectedBarEvent)?.takeIf { it.repeatEndAfter }?.let { repeatEvent ->
                             RepeatCountDragControl(repeatEvent.repeatCount) { delta -> onAdjustRepeatCount(selectedBarEvent, delta) }
@@ -1124,22 +1139,10 @@ private fun EditorPage(
                                 }
                             }
                         }
-                        if (notePositionsToDelete.isNotEmpty() && !compactMobileControls) {
-                            OutlinedButton(onClick = deleteSelectedNotes) {
-                                Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete ${notePositionsToDelete.size} notes")
-                            }
-                        }
                         if (selectedBarEvent >= 0) OutlinedButton(onClick = {
                             onRemoveBar(selectedBarEvent)
                             selectedBarEvent = -1
                         }) { Text("Remove selected marker") }
-                        // Keep the direct string-move actions alongside drag-and-drop. Dragging is
-                        // useful, but the explicit pitch-preserving choices are often easier to
-                        // understand and more precise, especially on a trackpad or touchscreen.
-                        if (selectedNotes.size > 1) {
-                            OutlinedButton(onClick = { selectedNotes = onMoveDirection(selectedNotes, 1) }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp)) { Text("↓ Move") }
-                            OutlinedButton(onClick = { selectedNotes = onMoveDirection(selectedNotes, -1) }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp)) { Text("↑ Move") }
-                        }
                     }
                     if (selectedNotes.isNotEmpty() || selectedRestEvent >= 0 || selectedBarEvent >= 0) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
