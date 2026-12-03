@@ -29,7 +29,7 @@ jobs:
           java-version: 17
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Run shared UI tests and build the unsigned Android debug app
         run: ./gradlew :composeApp:desktopTest :androidApp:assembleDebug --no-daemon
