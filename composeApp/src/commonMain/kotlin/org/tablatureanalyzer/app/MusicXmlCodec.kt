@@ -6,6 +6,7 @@ object MusicXmlCodec {
     private const val DEFAULT_DURATION = OUTPUT_DIVISIONS
 
     fun encode(document: TabDocument): String {
+        require(!document.hasUnplayableNotes()) { "Fix negative or out-of-range frets before exporting MusicXML." }
         require(document.parts.count { !it.isPercussion } <= 15) { "MusicXML MIDI metadata supports at most 15 pitched instrument parts." }
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n")

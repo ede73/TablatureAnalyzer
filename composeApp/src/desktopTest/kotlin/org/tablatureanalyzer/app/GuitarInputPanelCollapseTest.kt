@@ -44,7 +44,14 @@ class GuitarInputPanelCollapseTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun scalesTabOpensWithoutRuntimeFailure() = runDesktopComposeUiTest {
-        setContent { MaterialTheme { TablatureApp() } }
+        setContent {
+            MaterialTheme {
+                TablatureApp(
+                    initialDocument = TabDocument(listOf(64, 59, 55, 50, 45, 40), emptyList()),
+                    persistLastTabDocument = false
+                )
+            }
+        }
         onNodeWithText("Scales").performClick()
         onNodeWithText("Find the shape across your fretboard").assertIsDisplayed()
     }

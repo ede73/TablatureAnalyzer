@@ -61,6 +61,46 @@ class ChordAnalysisTest {
     }
 
     @Test
+    fun cMinorOffersThreeThroughSixStringVoicingsIncludingOpenAndBarreShapes() {
+        val chord = assertNotNull(parseChordSymbol("cm"))
+        val voicings = ChordDatabase.BuiltIn.find(standardTuning, chord)
+
+        assertTrue(voicings.size >= 12, "C minor should have a useful set of alternative fingerings")
+        assertEquals(setOf(3, 4, 5, 6), voicings.map { shape -> shape.frets.count { it != null } }.toSet())
+        (3..6).forEach { stringCount ->
+            assertTrue(
+                voicings.count { shape -> shape.frets.count { it != null } == stringCount } >= 3,
+                "C minor should have several $stringCount-string alternatives"
+            )
+        }
+        assertTrue(voicings.any { it.frets == listOf(3, 4, 5, 5, 3, null) }, "Include the familiar five-string Cm barre shape")
+        assertTrue(
+            voicings.any { it.frets == listOf(3, 4, 5, 5, 3, 3) },
+            "Include the familiar six-string Cm barre shape"
+        )
+        assertTrue(voicings.any { it.kind == VoicingKind.OPEN }, "C minor should include open-string shapes")
+        assertTrue(voicings.any { it.kind == VoicingKind.BARRE }, "C minor should include barre shapes")
+        assertTrue(voicings.any { it.kind == VoicingKind.OTHER }, "C minor should include fretted non-barre shapes")
+        voicings.forEach { voicing ->
+            val soundingNotes = voicing.frets.mapIndexedNotNull { string, fret ->
+                fret?.let { ((standardTuning[string] + it) % 12 + 12) % 12 }
+            }.toSet()
+            assertEquals(chord.pitchClasses, soundingNotes, "${voicing.label} must use every chord tone")
+            assertTrue(voicing.fingerCount <= 4, "${voicing.label} must fit four fretting fingers")
+        }
+    }
+
+    @Test
+    fun generatorSupportsThreeAndFourStringTunings() {
+        val chord = assertNotNull(parseChordSymbol("Cm"))
+        val fourStringTuning = listOf(64, 59, 55, 50)
+        val threeStringTuning = listOf(50, 45, 40)
+
+        assertTrue(ChordDatabase.BuiltIn.find(fourStringTuning, chord).isNotEmpty())
+        assertTrue(ChordDatabase.BuiltIn.find(threeStringTuning, chord).isNotEmpty())
+    }
+
+    @Test
     fun dmDoesNotParseAsDMajor() {
         val minor = assertNotNull(parseChordSymbol("Dm"))
         val major = assertNotNull(parseChordSymbol("D"))

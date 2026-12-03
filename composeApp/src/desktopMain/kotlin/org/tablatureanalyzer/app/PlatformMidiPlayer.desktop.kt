@@ -163,41 +163,46 @@ private object DesktopNoteAudition {
     private var output: DesktopMidiOutput? = null
     private var pendingOff: java.util.concurrent.ScheduledFuture<*>? = null
     private var soundingPitch: Int? = null
+    private var soundingChannel: Int = 1
 
     @Synchronized
-    fun play(pitch: Int) {
+    fun play(pitch: Int, program: Int, isPercussion: Boolean) {
         if (pitch !in 0..127) return
         runCatching {
             val receiver = (output ?: DesktopMidiOutput.open().also { output = it }).receiver
             pendingOff?.cancel(false)
-            soundingPitch?.let { send(receiver, ShortMessage.NOTE_OFF, it, 0) }
-            send(receiver, ShortMessage.PROGRAM_CHANGE, 24, 0)
-            send(receiver, ShortMessage.NOTE_ON, pitch, 88)
+            soundingPitch?.let { send(receiver, ShortMessage.NOTE_OFF, it, 0, soundingChannel) }
+            val channel = if (isPercussion) 9 else 1
+            send(receiver, ShortMessage.PROGRAM_CHANGE, program.coerceIn(0, 127), 0, channel)
+            send(receiver, ShortMessage.NOTE_ON, pitch, 88, channel)
             soundingPitch = pitch
+            soundingChannel = channel
             pendingOff = scheduler.schedule({
                 synchronized(this) {
                     val active = soundingPitch ?: return@synchronized
-                    runCatching { output?.receiver?.let { send(it, ShortMessage.NOTE_OFF, active, 0) } }
+                    val activeChannel = soundingChannel
+                    runCatching { output?.receiver?.let { send(it, ShortMessage.NOTE_OFF, active, 0, activeChannel) } }
                     soundingPitch = null
                 }
             }, 450, java.util.concurrent.TimeUnit.MILLISECONDS)
         }
     }
 
-    private fun send(receiver: javax.sound.midi.Receiver, command: Int, data1: Int, data2: Int) {
+    private fun send(receiver: javax.sound.midi.Receiver, command: Int, data1: Int, data2: Int, channel: Int = 1) {
         val message = ShortMessage()
-        message.setMessage(command, 1, data1, data2)
+        message.setMessage(command, channel, data1, data2)
         receiver.send(message, -1)
     }
 }
 
-actual fun PlatformAuditionNote(midiPitch: Int) = DesktopNoteAudition.play(midiPitch)
+actual fun PlatformAuditionNote(midiPitch: Int, midiProgram: Int, isPercussion: Boolean) =
+    DesktopNoteAudition.play(midiPitch, midiProgram, isPercussion)
 
 private enum class PlaybackState { STOPPED, PLAYING, PAUSED }
 private enum class PlaybackKind { FULL_TAB, PREVIEW, SELECTION_LOOP }
 
 private fun selectedNoteContextRange(document: TabDocument, selectedEvent: Int): IntRange? {
-    val noteEvents = document.events.indices.filter { document.events[it].restDurationUnits == null && document.events[it].frets.any { fret -> fret != null } }
+    val noteEvents = document.events.indices.filter { document.events[it].restDurationUnits == null && document.events[it].frets.any { fret -> fret != null && fret >= 0 } }
     if (noteEvents.isEmpty()) return null
     val selectedPosition = noteEvents.indexOfFirst { it >= selectedEvent }
         .let { if (it < 0) noteEvents.lastIndex else it }
@@ -272,6 +277,7 @@ private object DesktopMidiPlayback {
                     if (event.restDurationUnits != null) return@forEach
                     event.frets.indices.forEach { string ->
                         val fret = event.frets[string] ?: return@forEach
+                        if (fret < 0) return@forEach
                         val midiPitch = part.tuning.getOrNull(string)?.plus(fret)?.coerceIn(0, 127) ?: return@forEach
                         val units = event.durationUnits.getOrNull(string)
                             ?: event.lengthCodes.getOrNull(string)?.let(::legacyDurationUnits)

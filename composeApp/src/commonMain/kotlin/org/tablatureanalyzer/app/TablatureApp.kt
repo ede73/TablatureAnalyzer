@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -47,13 +50,16 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -64,6 +70,7 @@ private val paper = Color(0xFF121715)
 private val surface = Color(0xFF1B2220)
 private val surfaceRaised = Color(0xFF252F2B)
 private val line = Color(0xFF74827D)
+private val stringLine = Color(0xFFB1BCB7)
 private val muted = Color(0xFFA5B0AB)
 private val highlight = Color(0xFF79C7B2)
 private val selection = Color(0xFF294A3F)
@@ -71,17 +78,38 @@ private val error = Color(0xFFF29A90)
 private const val UNDO_HISTORY_LIMIT = 100
 private const val SEMITONES_PER_OCTAVE = 12
 
+private fun restoreLastTabDocument(): TabDocument? = PlatformPreferences.get(LAST_TAB_DOCUMENT_PREFERENCE)
+    ?.let { runCatching { TabCodec.parse(it) }.getOrNull() }
+
 private fun pitchClassOf(midiPitch: Int): Int = midiPitch.mod(SEMITONES_PER_OCTAVE)
 
 private enum class MarkerPlacement { BAR, REPEAT_START, REPEAT_END }
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun TablatureApp(initialDocument: TabDocument? = null) {
-    var document by remember { mutableStateOf(initialDocument ?: TabDocument(listOf(64, 59, 55, 50, 45, 40), emptyList())) }
+fun TablatureApp(
+    initialDocument: TabDocument? = null,
+    persistLastTabDocument: Boolean = true,
+    initialEditMode: Boolean = false,
+    initialControlsExpanded: Boolean = false,
+    initialPage: Int = 0,
+    initialMenuOpen: Boolean = false,
+    initialSelectMode: Boolean = false,
+    onAuditionNote: (Int, Int, Boolean) -> Unit = { midiPitch, midiProgram, isPercussion ->
+        PlatformAuditionNote(midiPitch, midiProgram, isPercussion)
+    }
+) {
+    var document by remember {
+        mutableStateOf(initialDocument ?: restoreLastTabDocument() ?: TabDocument(listOf(64, 59, 55, 50, 45, 40), emptyList()))
+    }
+    LaunchedEffect(document, persistLastTabDocument) {
+        if (persistLastTabDocument) PlatformPreferences.put(LAST_TAB_DOCUMENT_PREFERENCE, TabCodec.encodeInternal(document))
+    }
     var selectedEvent by remember { mutableIntStateOf(-1) }
     var selectedString by remember { mutableIntStateOf(-1) }
     var playheadEventIndex by remember { mutableIntStateOf(0) }
+    var editMode by rememberSaveable { mutableStateOf(initialEditMode) }
+    var selectionClipboard by remember { mutableStateOf<TabNoteClipboard?>(null) }
     var playbackResetRequestId by remember { mutableIntStateOf(0) }
     var selectedPlaybackRange by remember { mutableStateOf<IntRange?>(null) }
     var undoHistory by remember { mutableStateOf(emptyList<TabDocument>()) }
@@ -138,7 +166,10 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
     LaunchedEffect(storedTempo) {
         if (tempoInput.toIntOrNull() != storedTempo) tempoInput = storedTempo.toString()
     }
-    var page by remember { mutableIntStateOf(0) }
+    var page by remember { mutableIntStateOf(initialPage.coerceIn(0, 2)) }
+    LaunchedEffect(page) {
+        if (page != 0) editMode = false
+    }
     PlatformAudioTestControl { page = it }
     var defaultNaming by remember {
         mutableStateOf(ChordNamingSystem.values().firstOrNull { it.name == PlatformPreferences.get("defaultNaming") } ?: ChordNamingSystem.US)
@@ -161,7 +192,7 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
     var importError by remember { mutableStateOf<String?>(null) }
     var openError by remember { mutableStateOf<String?>(null) }
     var showNewTabConfirmation by remember { mutableStateOf(false) }
-    var openTabControlsRequest by remember { mutableIntStateOf(0) }
+    var openTabControlsRequest by remember { mutableIntStateOf(if (initialMenuOpen) 1 else 0) }
     var playingEventIndex by remember { mutableIntStateOf(-1) }
     var upcomingNoteZoomEnabled by remember {
         mutableStateOf(PlatformPreferences.get("upcomingNoteZoomEnabled")?.toBooleanStrictOrNull() ?: true)
@@ -190,6 +221,43 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
             // Use the shorter window edge so a phone stays in the compact
             // controls-drawer layout after rotating to landscape.
             val phoneLayout = minOf(maxWidth, maxHeight) < 600.dp
+            val phoneLandscape = IsAndroidPlatform && phoneLayout && maxWidth > maxHeight
+            val tabletLayout = IsAndroidPlatform && !phoneLayout
+            val tabletLandscape = tabletLayout && maxWidth > maxHeight
+            val appStringGap = if (phoneLayout) 20.dp else 32.dp
+            val tabControlsMaxHeight = if (tabletLandscape) {
+                (maxHeight - 32.dp).coerceAtLeast(0.dp)
+            } else {
+                (maxHeight * 0.42f).coerceAtMost(if (tabletLayout) 560.dp else 440.dp)
+            }
+            fun requestNewTab() {
+                val hasContent = document.events.isNotEmpty() ||
+                    document.tempoChanges != listOf(TabTempoChange(0, 120)) ||
+                    document.timeSignatures != listOf(TabTimeSignatureChange(0, 4, 4))
+                if (hasContent) showNewTabConfirmation = true
+                else loadDocument(TabDocument(document.tuning, emptyList()))
+            }
+            val editorFileActions: @Composable FlowRowScope.() -> Unit = {
+                OutlinedButton(onClick = ::requestNewTab) { Text("New") }
+                PlatformOpenTabButton(onBytes = { bytes ->
+                    runCatching { TabCodec.parse(bytes) }
+                        .onSuccess(::loadDocument)
+                        .onFailure { openError = it.message ?: "Could not read this file." }
+                })
+                OutlinedButton(onClick = { showImport = true }) { Text("Paste") }
+                PlatformSaveProjectButton(TabCodec.encodeInternal(document))
+                if (document.hasUnplayableNotes()) {
+                    OutlinedButton(onClick = {}, enabled = false) { Text("Fix fret errors before MusicXML") }
+                } else {
+                    PlatformSaveMusicXmlButton(MusicXmlCodec.encode(document))
+                }
+            }
+            val editorHistoryActions: @Composable () -> Unit = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = ::undoDocument, enabled = editMode && undoHistory.isNotEmpty()) { Text("↶ Undo") }
+                    OutlinedButton(onClick = ::redoDocument, enabled = editMode && redoHistory.isNotEmpty()) { Text("↷ Redo") }
+                }
+            }
             val editorHeader: @Composable () -> Unit = {
                 if (page == 0) {
                     Spacer(Modifier.height(6.dp))
@@ -199,23 +267,9 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(onClick = {
-                            val hasContent = document.events.isNotEmpty() ||
-                                document.tempoChanges != listOf(TabTempoChange(0, 120)) ||
-                                document.timeSignatures != listOf(TabTimeSignatureChange(0, 4, 4))
-                            if (hasContent) showNewTabConfirmation = true
-                            else loadDocument(TabDocument(document.tuning, emptyList()))
-                        }) { Text("New") }
-                        PlatformOpenTabButton(onBytes = { bytes ->
-                            runCatching { TabCodec.parse(bytes) }
-                                .onSuccess(::loadDocument)
-                                .onFailure { openError = it.message ?: "Could not read this file." }
-                        })
-                        OutlinedButton(onClick = { showImport = true }) { Text("Paste") }
-                        PlatformSaveProjectButton(TabCodec.encodeInternal(document))
-                        PlatformSaveMusicXmlButton(MusicXmlCodec.encode(document))
-                        OutlinedButton(onClick = ::undoDocument, enabled = undoHistory.isNotEmpty()) { Text("↶ Undo") }
-                        OutlinedButton(onClick = ::redoDocument, enabled = redoHistory.isNotEmpty()) { Text("↷ Redo") }
+                        editorFileActions()
+                        OutlinedButton(onClick = ::undoDocument, enabled = editMode && undoHistory.isNotEmpty()) { Text("↶ Undo") }
+                        OutlinedButton(onClick = ::redoDocument, enabled = editMode && redoHistory.isNotEmpty()) { Text("↷ Redo") }
                         OutlinedTextField(
                             value = tempoInput,
                             onValueChange = { value ->
@@ -225,60 +279,123 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                                 }
                             },
                             modifier = Modifier.width(90.dp),
+                            enabled = editMode,
                             label = { Text("BPM") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true
                         )
-                        PlatformMidiPlayerButton(
-                            document,
-                            durationEditedEventIndex.takeIf { page == 0 && it >= 0 },
-                            durationPreviewRequestId,
-                            playheadEventIndex,
-                            selectedPlaybackRange,
-                            playbackResetRequestId
-                        ) { eventIndex -> playingEventIndex = eventIndex ?: -1 }
+                        if (!phoneLayout) PlatformMidiPlayerButton(document, durationEditedEventIndex.takeIf { page == 0 && it >= 0 }, durationPreviewRequestId, playheadEventIndex, selectedPlaybackRange, playbackResetRequestId) { eventIndex -> playingEventIndex = eventIndex ?: -1 }
+                        OutlinedButton(onClick = {
+                            playheadEventIndex = 0
+                            selectedPlaybackRange = null
+                        }) { Text("⏮ Start") }
                         RadioOption("Preview next note", upcomingNoteZoomEnabled) {
                             upcomingNoteZoomEnabled = !upcomingNoteZoomEnabled
                         }
                     }
                     Spacer(Modifier.height(4.dp))
-                    GuitarInputPanel(GuitarInputMode.TAB_RECORD, document.tuning, tabNaming) { pitches, _ ->
-                        val event = tabEventForPitches(document.tuning, pitches) ?: return@GuitarInputPanel
-                        val eventIndex = document.events.size
-                        updateDocument(document.copy(events = document.events + event))
-                        selectedEvent = eventIndex
-                        selectedString = event.frets.indexOfFirst { it != null }
-                        playheadEventIndex = eventIndex
+                    if (editMode) {
+                        GuitarInputPanel(GuitarInputMode.TAB_RECORD, document.tuning, tabNaming, compactLandscape = phoneLandscape || tabletLandscape) { pitches, _ ->
+                            val event = tabEventForPitches(document.tuning, pitches) ?: return@GuitarInputPanel
+                            val eventIndex = document.events.size
+                            updateDocument(document.copy(events = document.events + event))
+                            selectedEvent = eventIndex
+                            selectedString = event.frets.indexOfFirst { it != null }
+                            playheadEventIndex = eventIndex
+                        }
                     }
                 }
             }
+            val phonePlaybackButton: @Composable () -> Unit = {
+                PlatformMidiPlayerButton(document, durationEditedEventIndex.takeIf { it >= 0 }, durationPreviewRequestId, playheadEventIndex, selectedPlaybackRange, playbackResetRequestId) { eventIndex -> playingEventIndex = eventIndex ?: -1 }
+            }
+            val phonePlaybackOptions: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = tempoInput,
+                            onValueChange = { value ->
+                                tempoInput = value.filter(Char::isDigit).take(3)
+                                tempoInput.toIntOrNull()?.takeIf { it in 20..400 }?.let { bpm ->
+                                    updateDocument(document.copy(tempoChanges = listOf(TabTempoChange(0, bpm)) + document.tempoChanges.filter { it.eventIndex > 0 }), "tempo")
+                                }
+                            },
+                            modifier = Modifier.width(92.dp),
+                            label = { Text("BPM") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true
+                        )
+                        OutlinedButton(onClick = { playheadEventIndex = 0; selectedPlaybackRange = null }) { Text("⏮ Start") }
+                    }
+                    RadioOption("Preview next note", upcomingNoteZoomEnabled) { upcomingNoteZoomEnabled = !upcomingNoteZoomEnabled }
+                }
+            }
+            val phoneRecordingControls: @Composable () -> Unit = {
+                GuitarInputPanel(GuitarInputMode.TAB_RECORD, document.tuning, tabNaming, compactPortrait = true) { pitches, _ ->
+                    val event = tabEventForPitches(document.tuning, pitches) ?: return@GuitarInputPanel
+                    val eventIndex = document.events.size
+                    updateDocument(document.copy(events = document.events + event))
+                    selectedEvent = eventIndex
+                    selectedString = event.frets.indexOfFirst { it != null }
+                    playheadEventIndex = eventIndex
+                }
+            }
+        Row(Modifier.fillMaxSize()) {
+            if (phoneLandscape) {
+                Column(
+                    Modifier.width(64.dp).fillMaxHeight().background(surface).padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    listOf("Tab", "Scales", "Chords").forEachIndexed { index, label ->
+                        Box(
+                            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 3.dp, vertical = 3.dp)
+                                .background(if (page == index) selection else Color.Transparent, RoundedCornerShape(10.dp))
+                                .clickable { page = index },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label, fontSize = 12.sp, maxLines = 1, color = if (page == index) green else muted, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
+                        Text("☰", color = green, fontSize = 18.sp)
+                    }
+                    NamingSelector("Default", defaultNaming, allowDefault = false) { defaultNaming = it ?: ChordNamingSystem.US }
+                }
+            }
         Column(
-            Modifier.fillMaxSize().background(paper).padding(horizontal = if (phoneLayout) 4.dp else 18.dp, vertical = if (phoneLayout) 2.dp else 14.dp)
+            Modifier.weight(1f).fillMaxHeight().background(paper).padding(horizontal = if (phoneLayout) 4.dp else 18.dp, vertical = if (phoneLayout) 2.dp else 14.dp)
                 .onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown || (!event.isMetaPressed && !event.isCtrlPressed)) false
                     else when {
-                        event.key == Key.Z && event.isShiftPressed && redoHistory.isNotEmpty() -> { redoDocument(); true }
-                        event.key == Key.Z && !event.isShiftPressed && undoHistory.isNotEmpty() -> { undoDocument(); true }
-                        event.key == Key.Y && redoHistory.isNotEmpty() -> { redoDocument(); true }
+                        editMode && event.key == Key.Z && event.isShiftPressed && redoHistory.isNotEmpty() -> { redoDocument(); true }
+                        editMode && event.key == Key.Z && !event.isShiftPressed && undoHistory.isNotEmpty() -> { undoDocument(); true }
+                        editMode && event.key == Key.Y && redoHistory.isNotEmpty() -> { redoDocument(); true }
                         else -> false
                     }
                 }
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (!phoneLandscape) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TabRow(selectedTabIndex = page, modifier = Modifier.weight(1f)) {
                     listOf("Tab editor", "Scales", "Chords").forEachIndexed { i, label ->
                         Tab(selected = page == i, onClick = { page = i }, text = { Text(if (phoneLayout && i == 0) "Tab" else label, maxLines = 1) })
                     }
                 }
                 if (phoneLayout && page == 0) {
-                    IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open controls" }) {
+                    IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
                         Text("☰", color = green, fontSize = 20.sp)
                     }
-                } else {
+                } else if (!phoneLayout) {
                     NamingSelector("Default", defaultNaming, allowDefault = false) { defaultNaming = it ?: ChordNamingSystem.US }
+                    if (tabletLayout && page == 0) {
+                        IconButton(onClick = { openTabControlsRequest++ }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
+                            Text("☰", color = green, fontSize = 20.sp)
+                        }
+                    }
                 }
             }
-            if (!phoneLayout) editorHeader()
-            Spacer(Modifier.height(6.dp))
+            if (!phoneLayout && !tabletLayout) editorHeader()
+            if (!phoneLandscape) Spacer(Modifier.height(6.dp))
             if (page == 0) {
                 EditorPage(
                     document = document,
@@ -287,13 +404,48 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     playingEventIndex = playingEventIndex,
                     playheadEventIndex = playheadEventIndex,
                     upcomingNoteZoomEnabled = upcomingNoteZoomEnabled,
+                    editMode = editMode,
+                    onEditModeChange = { editMode = it },
+                    selectionClipboard = selectionClipboard,
+                    onCopyNotes = { positions -> selectionClipboard = copySelectedNotes(document, positions) },
+                    onCutNotes = { positions ->
+                        selectionClipboard = copySelectedNotes(document, positions)
+                        updateDocument(cutSelectedNotes(document, positions))
+                    },
+                    onPasteNotes = { clipboard, targetEvent ->
+                        val insertionIndex = targetEvent.coerceIn(0, document.events.size)
+                        val pasted = pasteSelectedNotes(document, clipboard, insertionIndex)
+                        if (pasted != document) updateDocument(pasted)
+                        playheadEventIndex = insertionIndex + clipboard.events.size
+                        clipboard.events.flatMapIndexed { offset, event ->
+                            event.frets.mapIndexedNotNull { stringIndex, fret ->
+                                NotePosition(insertionIndex + offset, stringIndex).takeIf { fret != null }
+                            }
+                        }.toSet()
+                    },
+                    onTransposeSelectedNotes = { positions, semitones ->
+                        val result = transposeSelectedNotes(document, positions, semitones)
+                        if (result.applied) updateDocument(result.document)
+                        result.movedSelection
+                    },
                     historyResetRequestId = historyResetRequestId,
                     naming = tabNaming,
                     namingOverride = tabNamingOverride,
                     onNamingOverride = { tabNamingOverride = it },
                     phoneLayout = phoneLayout,
+                    phoneLandscape = phoneLandscape,
+                    tabletLayout = tabletLayout,
+                    tabletLandscape = tabletLandscape,
+                    selectedPlaybackRange = selectedPlaybackRange,
                     openControlsRequest = openTabControlsRequest,
-                    globalControls = editorHeader,
+                    controlsSheetMaxHeight = if (phoneLayout || tabletLayout) tabControlsMaxHeight else 0.dp,
+                    fileActions = { FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { editorFileActions() } },
+                    historyActions = editorHistoryActions,
+                    phonePlaybackButton = phonePlaybackButton,
+                    phonePlaybackOptions = phonePlaybackOptions,
+                    phoneRecordingControls = phoneRecordingControls,
+                    initialControlsExpanded = initialControlsExpanded,
+                    initialSelectMode = initialSelectMode,
                     actions = EditorPageActions(
                         onSelectPart = { partId ->
                             if (partId != document.activePart.id) {
@@ -330,13 +482,16 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                                 selectedString = target
                                 updated.tuning.getOrNull(target)
                                     ?.plus(updated.events.getOrNull(event)?.frets?.getOrNull(target) ?: 0)
-                                    ?.let(::PlatformAuditionNote)
+                                    ?.let { onAuditionNote(it, updated.activePart.midiProgram, updated.activePart.isPercussion) }
                             }
                         },
                         onSetFret = { event, string, fret ->
                             val updated = setNoteFret(document, event, string, fret)
                             updateDocument(updated)
-                            updated.tuning.getOrNull(string)?.plus(fret)?.let(::PlatformAuditionNote)
+                        },
+                        onAuditionFret = { string, fret ->
+                            document.activePart.tuning.getOrNull(string)?.plus(fret)
+                                ?.let { onAuditionNote(it, document.activePart.midiProgram, document.activePart.isPercussion) }
                         },
                         onMoveDirection = { selection, direction ->
                             val notesToMove = selection.ifEmpty {
@@ -356,11 +511,12 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                             }
                             if (result.applied) result.movedSelection else selection
                         },
-                        onAdd = { event, string, fret, lengthCode ->
-                            updateDocument(addNoteAt(document, event, string, fret, lengthCode))
+                        onAdd = { event, string, fret, lengthCode, insertAtNewEvent ->
+                            updateDocument(addNoteAt(document, event, string, fret, lengthCode, insertAtNewEvent))
                             selectedEvent = event.coerceIn(0, document.events.lastIndex.coerceAtLeast(0))
                             selectedString = string
-                            document.tuning.getOrNull(string)?.plus(fret)?.let(::PlatformAuditionNote)
+                            document.tuning.getOrNull(string)?.plus(fret)
+                                ?.let { onAuditionNote(it, document.activePart.midiProgram, document.activePart.isPercussion) }
                         },
                         onSetLength = { positions, code ->
                             updateDocument(setNoteLengthsAt(document, positions, code))
@@ -403,9 +559,12 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                             updateDocument(moved)
                             didMove
                         },
-                        onDelete = {
-                            updateDocument(deleteNoteAt(document, selectedEvent, selectedString))
-                            selectedEvent = selectedEvent.coerceAtMost(document.events.lastIndex)
+                        onDeleteNotes = { positions ->
+                            val updated = positions
+                                .sortedWith(compareByDescending<NotePosition> { it.eventIndex }.thenByDescending { it.stringIndex })
+                                .fold(document) { current, position -> deleteNoteAt(current, position.eventIndex, position.stringIndex) }
+                            updateDocument(updated)
+                            selectedEvent = -1
                             selectedString = -1
                         },
                         onGroupTransform = { request ->
@@ -422,10 +581,21 @@ fun TablatureApp(initialDocument: TabDocument? = null) {
                     ),
                 )
             } else if (page == 1) {
-                ScalePage(document.tuning, chordDatabase, chordDatabaseLoaded, defaultNaming)
+                ScalePage(document.tuning, chordDatabase, chordDatabaseLoaded, defaultNaming, appStringGap.takeIf { IsAndroidPlatform }, compactLayout = phoneLayout)
             } else {
-                ChordPage(document.tuning, chordDatabase, chordDatabaseLoaded, chordNaming, chordNamingOverride, { chordNamingOverride = it })
+                ChordPage(
+                    tuning = document.tuning,
+                    database = chordDatabase,
+                    databaseLoaded = chordDatabaseLoaded,
+                    naming = chordNaming,
+                    namingOverride = chordNamingOverride,
+                    onNamingOverride = { chordNamingOverride = it },
+                    compactLandscape = phoneLandscape || tabletLandscape,
+                    tablatureStringGap = appStringGap.takeIf { IsAndroidPlatform },
+                    compactPortrait = phoneLayout && !phoneLandscape,
+                )
             }
+        }
         }
         if (showImport) {
             AlertDialog(onDismissRequest = { showImport = false }, title = { Text("Paste tab, MusicXML, or project") },
@@ -505,12 +675,13 @@ private fun PartSelector(
     document: TabDocument,
     onSelect: (String) -> Unit,
     onAdd: (TabInstrumentPreset) -> Unit,
-    onSetProgram: (Int) -> Unit
+    onSetProgram: (Int) -> Unit,
+    compactLayout: Boolean = false
 ) {
     var partsExpanded by remember { mutableStateOf(false) }
     var addExpanded by remember { mutableStateOf(false) }
     var programMenuExpanded by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val selectorContent: @Composable () -> Unit = {
         if (document.parts.size > 1) {
             Box {
                 TextButton(onClick = { partsExpanded = true }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
@@ -560,6 +731,16 @@ private fun PartSelector(
             }
         }
     }
+    if (compactLayout) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) { selectorContent() }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) { selectorContent() }
+    }
 }
 
 private object GeneralMidiPrograms {
@@ -603,8 +784,9 @@ private data class EditorPageActions(
     val onSelect: (Int, Int) -> Unit,
     val onMove: (Int, Int, Int) -> Unit,
     val onSetFret: (Int, Int, Int) -> Unit,
+    val onAuditionFret: (Int, Int) -> Unit,
     val onMoveDirection: (Set<NotePosition>, Int) -> Set<NotePosition>,
-    val onAdd: (Int, Int, Int, Int) -> Unit,
+    val onAdd: (Int, Int, Int, Int, Boolean) -> Unit,
     val onSetLength: (Set<NotePosition>, Int) -> Unit,
     val onConvertToRest: (Set<Int>) -> Unit,
     val onRemoveRest: (Int) -> Unit,
@@ -615,12 +797,54 @@ private data class EditorPageActions(
     val onAddRepeatEnd: (Int) -> Unit,
     val onAdjustRepeatCount: (Int, Int) -> Unit,
     val onMoveBar: (Int, Int) -> Boolean,
-    val onDelete: () -> Unit,
+    val onDeleteNotes: (Set<NotePosition>) -> Unit,
     val onGroupTransform: (GroupFretRequest) -> GroupFretResult,
 )
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
+private fun PhoneCollapsibleControlSection(
+    title: String,
+    summary: String,
+    preferenceKey: String,
+    initiallyExpanded: Boolean = false,
+    trailingContent: @Composable () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    var expanded by remember(preferenceKey) {
+        mutableStateOf(PlatformPreferences.get(preferenceKey)?.toBooleanStrictOrNull() ?: initiallyExpanded)
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = {
+                    expanded = !expanded
+                    PlatformPreferences.put(preferenceKey, expanded.toString())
+                },
+                modifier = Modifier.size(36.dp).semantics {
+                    contentDescription = if (expanded) "Collapse $title controls" else "Expand $title controls"
+                }
+            ) {
+                Text(if (expanded) "⌃" else "⌄", color = muted, fontSize = 14.sp)
+            }
+            Text(title, color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            if (!expanded) {
+                Text(
+                    summary,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp, end = 6.dp),
+                    color = muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            trailingContent()
+        }
+        if (expanded) Column(Modifier.fillMaxWidth().padding(start = 4.dp)) { content() }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 private fun EditorPage(
     document: TabDocument,
     selectedEvent: Int,
@@ -628,13 +852,31 @@ private fun EditorPage(
     playingEventIndex: Int,
     playheadEventIndex: Int,
     upcomingNoteZoomEnabled: Boolean,
+    editMode: Boolean,
+    onEditModeChange: (Boolean) -> Unit,
+    selectionClipboard: TabNoteClipboard?,
+    onCopyNotes: (Set<NotePosition>) -> Unit,
+    onCutNotes: (Set<NotePosition>) -> Unit,
+    onPasteNotes: (TabNoteClipboard, Int) -> Set<NotePosition>,
+    onTransposeSelectedNotes: (Set<NotePosition>, Int) -> Set<NotePosition>,
     historyResetRequestId: Int,
     naming: ChordNamingSystem,
     namingOverride: ChordNamingSystem?,
     onNamingOverride: (ChordNamingSystem?) -> Unit,
     phoneLayout: Boolean,
+    phoneLandscape: Boolean,
+    tabletLayout: Boolean,
+    tabletLandscape: Boolean,
+    selectedPlaybackRange: IntRange?,
     openControlsRequest: Int,
-    globalControls: @Composable () -> Unit,
+    controlsSheetMaxHeight: Dp,
+    fileActions: @Composable () -> Unit,
+    historyActions: @Composable () -> Unit,
+    phonePlaybackButton: @Composable () -> Unit,
+    phonePlaybackOptions: @Composable () -> Unit,
+    phoneRecordingControls: @Composable () -> Unit,
+    initialControlsExpanded: Boolean,
+    initialSelectMode: Boolean,
     actions: EditorPageActions,
 ) {
     val onSelectPart = actions.onSelectPart
@@ -645,6 +887,7 @@ private fun EditorPage(
     val onSelect = actions.onSelect
     val onMove = actions.onMove
     val onSetFret = actions.onSetFret
+    val onAuditionFret = actions.onAuditionFret
     val onMoveDirection = actions.onMoveDirection
     val onAdd = actions.onAdd
     val onSetLength = actions.onSetLength
@@ -657,20 +900,61 @@ private fun EditorPage(
     val onAddRepeatEnd = actions.onAddRepeatEnd
     val onAdjustRepeatCount = actions.onAdjustRepeatCount
     val onMoveBar = actions.onMoveBar
-    val onDelete = actions.onDelete
+    val onDeleteNotes = actions.onDeleteNotes
     val onGroupTransform = actions.onGroupTransform
     val textMeasurer = rememberTextMeasurer()
+    val tabStringGap = 18.dp
+    val tabStringTop = if (tabletLandscape) 18.dp else 8.dp
+    // A fixed system height leaves the same 36 dp gutter after low E in every orientation.
+    val tabSystemVerticalPadding = 36.dp
+    val tabSystemMinHeight = tabSystemVerticalPadding + tabStringGap * 5
+    val maxVisibleScoreSystems = 8
     var dragTargetString by remember { mutableIntStateOf(-1) }
     var dragTargetFret by remember { mutableIntStateOf(-1) }
+    var groupDragActive by remember { mutableStateOf(false) }
+    var groupDragFretDelta by remember { mutableIntStateOf(0) }
+    var groupDragStringDelta by remember { mutableIntStateOf(0) }
     var heldNote by remember { mutableStateOf<NotePosition?>(null) }
-    var minimumFret by remember { mutableStateOf("0") }
-    var maximumFret by remember { mutableStateOf("12") }
     var transposeSemitones by remember { mutableStateOf("0") }
-    var showFretTools by remember { mutableStateOf(false) }
     var groupTransformMessage by remember { mutableStateOf("") }
     var selectedNotes by remember { mutableStateOf(emptySet<NotePosition>()) }
+    var selectMode by rememberSaveable { mutableStateOf(initialSelectMode) }
     var selectedRestEvent by remember { mutableIntStateOf(-1) }
     var selectedBarEvent by remember { mutableIntStateOf(-1) }
+    val selectedNotePositions = selectedNotes.filter { position ->
+        document.events.getOrNull(position.eventIndex)?.frets?.getOrNull(position.stringIndex) != null
+    }.toSet()
+    val scoreContentDescription = remember(document.events, selectedNotePositions) {
+        val noteCount = document.events.sumOf { event -> event.frets.count { it != null } }
+        val noteLabel = if (noteCount == 1) "1 note" else "$noteCount notes"
+        "Tablature score: $noteLabel, ${selectedNotePositions.size} selected"
+    }
+    val selectedFretValues = selectedNotePositions.mapNotNull { position ->
+        document.events.getOrNull(position.eventIndex)?.frets?.getOrNull(position.stringIndex)
+    }
+    val selectedFretSummary = when {
+        selectedFretValues.isEmpty() -> "No notes selected"
+        selectedFretValues.minOrNull() == selectedFretValues.maxOrNull() -> "${selectedNotePositions.size} ${if (selectedNotePositions.size == 1) "note" else "notes"} · fret ${selectedFretValues.first()}"
+        else -> "${selectedNotePositions.size} notes · frets ${selectedFretValues.minOrNull()}–${selectedFretValues.maxOrNull()}"
+    }
+    val unplayableNoteCount = document.unplayableNotePositions().size
+    val noteClipboardCanPaste = selectionClipboard?.let { it.sourcePartId == document.activePart.id && it.stringCount == document.tuning.size } == true
+    val notePositionsToDelete = if (selectedNotePositions.isNotEmpty()) selectedNotePositions else if (selectMode) {
+        emptySet()
+    } else if (selectedEvent >= 0 && selectedString >= 0 && document.events.getOrNull(selectedEvent)?.frets?.getOrNull(selectedString) != null) {
+            setOf(NotePosition(selectedEvent, selectedString))
+        } else {
+            emptySet()
+    }
+    val deleteSelectedNotes: () -> Unit = {
+        if (editMode && notePositionsToDelete.isNotEmpty()) {
+            onDeleteNotes(notePositionsToDelete)
+            selectedNotes = emptySet()
+            selectedRestEvent = -1
+            selectedBarEvent = -1
+            onSelect(-1, -1)
+        }
+    }
     LaunchedEffect(historyResetRequestId) {
         selectedNotes = emptySet()
         selectedRestEvent = -1
@@ -692,18 +976,16 @@ private fun EditorPage(
             indices.minOrNull()!!..indices.maxOrNull()!!
         })
     }
-    LaunchedEffect(selectedNotes, document) {
-        val frets = selectedNotes.mapNotNull { position ->
-            document.events.getOrNull(position.eventIndex)?.takeIf { it.restDurationUnits == null }?.frets?.getOrNull(position.stringIndex)
-        }
-        if (frets.isNotEmpty()) {
-            minimumFret = frets.minOrNull().toString()
-            maximumFret = frets.maxOrNull().toString()
+    var selectionRect by remember { mutableStateOf<Rect?>(null) }
+    var selectionLasso by remember { mutableStateOf<List<Offset>?>(null) }
+    var markerPlacement by remember { mutableStateOf<MarkerPlacement?>(null) }
+    LaunchedEffect(editMode) {
+        if (!editMode) {
+            markerPlacement = null
+            selectMode = false
         }
     }
-    var selectionRect by remember { mutableStateOf<Rect?>(null) }
-    var markerPlacement by remember { mutableStateOf<MarkerPlacement?>(null) }
-    var addNoteMode by remember { mutableStateOf(false) }
+    var entryFret by remember { mutableIntStateOf(0) }
     var selectedLengthCode by remember { mutableIntStateOf(5) }
     var showLengthMenu by remember { mutableStateOf(false) }
     var durationMenuTargets by remember { mutableStateOf(emptySet<NotePosition>()) }
@@ -711,6 +993,7 @@ private fun EditorPage(
     val editorFocusRequester = remember { FocusRequester() }
     val staffScrollState = rememberScrollState()
     var staffViewportTopOnScreen by remember { mutableFloatStateOf(0f) }
+    var staffViewportHeightPx by remember { mutableIntStateOf(0) }
     var staffCanvasTopOnScreen by remember { mutableFloatStateOf(0f) }
     val anticipationGlow = remember { Animatable(0f) }
     val nextPlaybackEventIndex = remember(document.events, playingEventIndex) {
@@ -729,49 +1012,84 @@ private fun EditorPage(
         }
     }
     val mobileControlsDrawer = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val tabletLandscapeControlsDrawer = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
+    var showLandscapeControls by remember { mutableStateOf(initialControlsExpanded && phoneLandscape) }
     LaunchedEffect(openControlsRequest) {
-        if (phoneLayout && openControlsRequest > 0) mobileControlsDrawer.open()
+        if (phoneLandscape && openControlsRequest > 0) showLandscapeControls = true
+        else if (phoneLayout && openControlsRequest > 0) mobileControlsDrawer.open()
+        else if (tabletLayout && openControlsRequest > 0) mobileControlsDrawer.open()
     }
-    fun applyFretLimitEdit(operation: GroupFretOperation, input: String) {
-        val limit = input.toIntOrNull()?.takeIf { it in 0..36 } ?: return
-        if (selectedNotes.isEmpty()) return
-        val request = when (operation) {
-            GroupFretOperation.RAISE_MINIMUM -> GroupFretRequest(operation, limit, maximumFret.toIntOrNull() ?: -1, selectedNotes = selectedNotes)
-            GroupFretOperation.LOWER_MAXIMUM -> GroupFretRequest(operation, minimumFret.toIntOrNull() ?: -1, limit, selectedNotes = selectedNotes)
-            GroupFretOperation.TRANSPOSE -> return
-        }
-        val result = onGroupTransform(request)
-        groupTransformMessage = result.message
-        if (result.applied) selectedNotes = result.movedSelection
+    val selectAllNotes: () -> Unit = {
+        selectedNotes = document.events.flatMapIndexed { eventIndex, event ->
+            event.frets.mapIndexedNotNull { stringIndex, fret ->
+                if (fret == null) null else NotePosition(eventIndex, stringIndex)
+            }
+        }.toSet()
+        selectedRestEvent = -1
+        selectedBarEvent = -1
     }
-    val editorActions: @Composable () -> Unit = {
-        Spacer(Modifier.height(12.dp))
+    val editorActionButtons: @Composable (Boolean) -> Unit = { compactMobileControls ->
+        if (editMode) {
+                    Spacer(Modifier.height(12.dp))
                     val movable = selectedEvent >= 0 && selectedString >= 0 && document.events.getOrNull(selectedEvent)?.frets?.getOrNull(selectedString) != null
                     FlowRow(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = if (compactMobileControls) Arrangement.spacedBy(6.dp) else Arrangement.SpaceEvenly,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
+                        maxItemsInEachRow = Int.MAX_VALUE,
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioOption("Allow adding notes", addNoteMode, onClick = {
-                                addNoteMode = !addNoteMode
-                                if (addNoteMode) markerPlacement = null
-                            })
+                        if (!compactMobileControls) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                                if (selectedNotePositions.isNotEmpty()) {
+                                    OutlinedButton(onClick = { onCopyNotes(selectedNotePositions) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("Copy") }
+                                    OutlinedButton(onClick = {
+                                        onCutNotes(selectedNotePositions)
+                                        selectedNotes = emptySet()
+                                    }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("Cut") }
+                                }
+                                if (noteClipboardCanPaste) {
+                                    OutlinedButton(onClick = {
+                                        selectedNotes = onPasteNotes(selectionClipboard!!, playheadEventIndex)
+                                    }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("Paste") }
+                                }
+                                if (notePositionsToDelete.isNotEmpty()) {
+                                    OutlinedButton(onClick = deleteSelectedNotes, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                                        Text(if (notePositionsToDelete.size == 1) "Delete note" else "Delete ${notePositionsToDelete.size}")
+                                    }
+                                }
+                                if (selectedNotes.size > 1) {
+                                    OutlinedButton(onClick = { selectedNotes = onMoveDirection(selectedNotes, 1) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.semantics { contentDescription = "Move selection down one string" }) { Text("Move ↓") }
+                                    OutlinedButton(onClick = { selectedNotes = onMoveDirection(selectedNotes, -1) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.semantics { contentDescription = "Move selection up one string" }) { Text("Move ↑") }
+                                }
+                            }
+                        } else {
+                            if (selectedNotePositions.isNotEmpty()) {
+                                OutlinedButton(onClick = { onCopyNotes(selectedNotePositions) }) { Text("Copy") }
+                                OutlinedButton(onClick = {
+                                    onCutNotes(selectedNotePositions)
+                                    selectedNotes = emptySet()
+                                }) { Text("Cut") }
+                            }
+                            if (noteClipboardCanPaste) {
+                                OutlinedButton(onClick = {
+                                    selectedNotes = onPasteNotes(selectionClipboard!!, playheadEventIndex)
+                                }) { Text("Paste notes") }
+                            }
                         }
-                        OutlinedButton(onClick = {
-                            markerPlacement = if (markerPlacement == MarkerPlacement.BAR) null else MarkerPlacement.BAR
-                            addNoteMode = false
-                        }) { Text(if (markerPlacement == MarkerPlacement.BAR) "Place bar line…" else "Place bar line") }
-                        OutlinedButton(onClick = {
-                            markerPlacement = if (markerPlacement == MarkerPlacement.REPEAT_START) null else MarkerPlacement.REPEAT_START
-                            addNoteMode = false
-                        }) { Text(if (markerPlacement == MarkerPlacement.REPEAT_START) "Place repeat start…" else "Repeat start") }
-                        OutlinedButton(onClick = {
-                            markerPlacement = if (markerPlacement == MarkerPlacement.REPEAT_END) null else MarkerPlacement.REPEAT_END
-                            addNoteMode = false
-                        }) { Text(if (markerPlacement == MarkerPlacement.REPEAT_END) "Place repeat end…" else "Repeat end") }
+                        listOf(
+                            MarkerPlacement.BAR to "Place bar line",
+                            MarkerPlacement.REPEAT_START to "Repeat start",
+                            MarkerPlacement.REPEAT_END to "Repeat end"
+                        ).forEach { (marker, label) ->
+                            IconButton(
+                                onClick = { markerPlacement = if (markerPlacement == marker) null else marker },
+                                modifier = Modifier.size(if (compactMobileControls) 44.dp else 40.dp)
+                                    .background(if (markerPlacement == marker) selection else Color.Transparent, RoundedCornerShape(10.dp))
+                                    .semantics { contentDescription = label }
+                            ) { TabMarkerActionIcon(marker) }
+                        }
                         document.events.getOrNull(selectedBarEvent)?.takeIf { it.repeatEndAfter }?.let { repeatEvent ->
                             RepeatCountDragControl(repeatEvent.repeatCount) { delta -> onAdjustRepeatCount(selectedBarEvent, delta) }
                         }
@@ -805,64 +1123,60 @@ private fun EditorPage(
                                         onSelect(-1, -1)
                                     }
                                 }
+        }
                             }
                         }
-                        Box {
-                            OutlinedButton(
-                                onClick = { showLengthMenu = true },
-                                modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" }
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    DurationGlyphIcon(selectedLengthCode, Modifier.size(24.dp, 22.dp))
-                                    Text("▾")
+                        if (!phoneLayout) {
+                            Box {
+                                OutlinedButton(
+                                    onClick = { showLengthMenu = true },
+                                    modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" }
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        DurationGlyphIcon(selectedLengthCode, Modifier.size(24.dp, 22.dp))
+                                        Text("▾")
+                                    }
                                 }
-                            }
-                            DropdownMenu(expanded = showLengthMenu, onDismissRequest = {
-                                showLengthMenu = false
-                                durationMenuTargets = emptySet()
-                            }) {
-                                (1..12).forEach { code ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                Modifier.fillMaxWidth().semantics { contentDescription = legacyLengthLabel(code) },
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp))
-                                                when (code) {
-                                                    1 -> Text("1", color = muted, fontSize = 12.sp)
-                                                    3 -> Text("2", color = muted, fontSize = 12.sp)
-                                                    5 -> Text("4", color = muted, fontSize = 12.sp)
-                                                    7 -> Text("8", color = muted, fontSize = 12.sp)
+                                DropdownMenu(expanded = showLengthMenu, onDismissRequest = {
+                                    showLengthMenu = false
+                                    durationMenuTargets = emptySet()
+                                }) {
+                                    (1..12).forEach { code ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    Modifier.fillMaxWidth().semantics { contentDescription = legacyLengthLabel(code) },
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp))
+                                                    when (code) {
+                                                        1 -> Text("1", color = muted, fontSize = 12.sp)
+                                                        3 -> Text("2", color = muted, fontSize = 12.sp)
+                                                        5 -> Text("4", color = muted, fontSize = 12.sp)
+                                                        7 -> Text("8", color = muted, fontSize = 12.sp)
+                                                    }
                                                 }
+                                            },
+                                            onClick = {
+                                                selectedLengthCode = code
+                                                val targets = durationMenuTargets.ifEmpty { selectedNotes.ifEmpty {
+                                                    if (movable) setOf(NotePosition(selectedEvent, selectedString)) else emptySet()
+                                                } }
+                                                if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
+                                                else if (targets.isNotEmpty()) onSetLength(targets, code)
+                                                durationMenuTargets = emptySet()
+                                                showLengthMenu = false
                                             }
-                                        },
-                                        onClick = {
-                                        selectedLengthCode = code
-                                        val targets = durationMenuTargets.ifEmpty { selectedNotes.ifEmpty {
-                                            if (movable) setOf(NotePosition(selectedEvent, selectedString)) else emptySet()
-                                        } }
-                                        if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
-                                        else if (targets.isNotEmpty()) onSetLength(targets, code)
-                                        durationMenuTargets = emptySet()
-                                        showLengthMenu = false
-                                    })
+                                        )
+                                    }
                                 }
                             }
                         }
-                        if (movable) OutlinedButton(onClick = onDelete) { Text("Delete selected") }
                         if (selectedBarEvent >= 0) OutlinedButton(onClick = {
                             onRemoveBar(selectedBarEvent)
                             selectedBarEvent = -1
                         }) { Text("Remove selected marker") }
-                        // Keep the direct string-move actions alongside drag-and-drop. Dragging is
-                        // useful, but the explicit pitch-preserving choices are often easier to
-                        // understand and more precise, especially on a trackpad or touchscreen.
-                        if (selectedNotes.size > 1) {
-                            OutlinedButton(onClick = { selectedNotes = onMoveDirection(selectedNotes, 1) }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp)) { Text("↓ Move") }
-                            OutlinedButton(onClick = { selectedNotes = onMoveDirection(selectedNotes, -1) }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp)) { Text("↑ Move") }
-                        }
                     }
                     if (selectedNotes.isNotEmpty() || selectedRestEvent >= 0 || selectedBarEvent >= 0) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -884,38 +1198,103 @@ private fun EditorPage(
                             }) { Text("Clear selection") }
                         }
                     }
-        Spacer(Modifier.height(10.dp))
+        if (editMode) {
+        if (!compactMobileControls) Spacer(Modifier.height(10.dp))
         Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(12.dp)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { showFretTools = !showFretTools }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text(if (showFretTools) "Fret range & transpose ▴" else "Fret range & transpose ▾")
+            Column(
+                Modifier.fillMaxWidth().padding(
+                    horizontal = if (compactMobileControls) 10.dp else 8.dp,
+                    vertical = if (compactMobileControls) 8.dp else 2.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (compactMobileControls) {
+                    Text("Selection & transpose", color = green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(selectedFretSummary, Modifier.weight(1f), color = if (selectedFretValues.isEmpty()) muted else ink, fontSize = 12.sp)
+                        OutlinedButton(
+                            onClick = selectAllNotes,
+                            enabled = document.events.any { event -> event.frets.any { it != null } },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("Select all") }
                     }
-                }
-                if (showFretTools) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Fret range", fontSize = 13.sp, color = ink, fontWeight = FontWeight.Medium)
-                        OutlinedTextField(minimumFret, { value ->
-                            minimumFret = value.filter(Char::isDigit).take(2)
-                            applyFretLimitEdit(GroupFretOperation.RAISE_MINIMUM, minimumFret)
-                        }, Modifier.width(84.dp), label = { Text("Min") }, singleLine = true)
-                        Text("to", color = muted)
-                        OutlinedTextField(maximumFret, { value ->
-                            maximumFret = value.filter(Char::isDigit).take(2)
-                            applyFretLimitEdit(GroupFretOperation.LOWER_MAXIMUM, maximumFret)
-                        }, Modifier.width(84.dp), label = { Text("Max") }, singleLine = true)
-                        Text("Transpose song", fontSize = 13.sp, color = ink, fontWeight = FontWeight.Medium)
+                    Text("Transpose selection", fontSize = 12.sp, color = ink)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedTextField(transposeSemitones, { raw ->
                             transposeSemitones = raw.filterIndexed { index, char -> char.isDigit() || index == 0 && char == '-' }.take(3)
-                        }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true)
+                        }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberSigned))
                         Button(
-                            enabled = transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
+                            enabled = selectedNotePositions.isNotEmpty() && transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
                             onClick = {
-                                val result = onGroupTransform(GroupFretRequest(GroupFretOperation.TRANSPOSE, minimumFret.toIntOrNull() ?: -1, maximumFret.toIntOrNull() ?: -1, transposeSemitones.toIntOrNull() ?: 999))
+                                val result = onGroupTransform(GroupFretRequest(
+                                    GroupFretOperation.TRANSPOSE,
+                                    minimumFret = 0,
+                                    maximumFret = 36,
+                                    semitones = transposeSemitones.toIntOrNull() ?: 999,
+                                    selectedNotes = selectedNotePositions
+                                ))
                                 groupTransformMessage = result.message
-                                if (result.applied) selectedNotes = emptySet()
+                                if (result.applied) selectedNotes = result.movedSelection
                             }
                         ) { Text("Transpose") }
+                    }
+                    if (groupTransformMessage.isNotBlank()) {
+                        Text(groupTransformMessage, fontSize = 12.sp, color = if (groupTransformMessage.contains("Could not") || groupTransformMessage.contains("must be") || groupTransformMessage.contains("Select notes")) error else muted)
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Selection", color = green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(selectedFretSummary, Modifier.weight(1f), color = if (selectedNotePositions.isEmpty()) muted else ink, fontSize = 13.sp)
+                                OutlinedButton(
+                                    onClick = selectAllNotes,
+                                    enabled = document.events.any { event -> event.frets.any { it != null } },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) { Text("Select all") }
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Transpose", color = green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(transposeSemitones, { raw ->
+                                    transposeSemitones = raw.filterIndexed { index, char -> char.isDigit() || index == 0 && char == '-' }.take(3)
+                                }, Modifier.width(112.dp), label = { Text("Semitones", maxLines = 1) }, singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberSigned))
+                                Button(
+                                    enabled = selectedNotePositions.isNotEmpty() && transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
+                                    onClick = {
+                                        val result = onGroupTransform(GroupFretRequest(
+                                            GroupFretOperation.TRANSPOSE,
+                                            minimumFret = 0,
+                                            maximumFret = 36,
+                                            semitones = transposeSemitones.toIntOrNull() ?: 999,
+                                            selectedNotes = selectedNotePositions
+                                        ))
+                                        groupTransformMessage = result.message
+                                        if (result.applied) selectedNotes = result.movedSelection
+                                    }
+                                ) { Text("Selected") }
+                                OutlinedButton(
+                                    enabled = document.events.any { event -> event.frets.any { it != null } } && transposeSemitones.toIntOrNull()?.let { it in -48..48 && it != 0 } == true,
+                                    onClick = {
+                                        val allNotes = document.events.flatMapIndexed { eventIndex, event ->
+                                            event.frets.mapIndexedNotNull { stringIndex, fret -> if (fret == null) null else NotePosition(eventIndex, stringIndex) }
+                                        }.toSet()
+                                        val result = onGroupTransform(GroupFretRequest(
+                                            GroupFretOperation.TRANSPOSE,
+                                            minimumFret = 0,
+                                            maximumFret = 36,
+                                            semitones = transposeSemitones.toIntOrNull() ?: 999,
+                                            selectedNotes = allNotes
+                                        ))
+                                        groupTransformMessage = result.message
+                                        if (result.applied) selectedNotes = emptySet()
+                                    }
+                                ) { Text("Song") }
+                            }
+                        }
                     }
                     if (groupTransformMessage.isNotBlank()) {
                         Text(groupTransformMessage, fontSize = 12.sp, color = if (groupTransformMessage.contains("Could not") || groupTransformMessage.contains("must be") || groupTransformMessage.contains("Select notes")) error else muted)
@@ -923,46 +1302,210 @@ private fun EditorPage(
                 }
             }
         }
+        }
+    }
+    val editorActions: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EditModeToggle(editMode, onEditModeChange)
+            if (editMode) {
+                OutlinedButton(
+                    onClick = { selectMode = !selectMode },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (selectMode) "Select mode on" else "Select notes"
+                    }
+                ) { Text(if (selectMode) "Select mode on" else "Select notes") }
+            }
+        }
+        editorActionButtons(false)
     }
     ModalNavigationDrawer(
         drawerState = mobileControlsDrawer,
-        gesturesEnabled = phoneLayout,
+        gesturesEnabled = phoneLayout && !phoneLandscape,
         drawerContent = {
-            if (phoneLayout) {
+            if ((phoneLayout && !phoneLandscape) || tabletLayout) {
                 ModalDrawerSheet(
-                    modifier = Modifier.fillMaxHeight().widthIn(max = 360.dp),
+                    modifier = Modifier.heightIn(max = 400.dp).widthIn(max = if (tabletLayout) 420.dp else 320.dp),
                     drawerContainerColor = surface
                 ) {
                     Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+                        Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Controls", modifier = Modifier.weight(1f), color = ink, fontWeight = FontWeight.SemiBold)
+                            Text("Menu", modifier = Modifier.weight(1f), color = ink, fontWeight = FontWeight.SemiBold)
                             TextButton(onClick = { coroutineScope.launch { mobileControlsDrawer.close() } }) { Text("Done") }
                         }
                         NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
-                        globalControls()
-                        editorActions()
+                        Text("File", color = green, fontWeight = FontWeight.SemiBold)
+                        fileActions()
+                        if (!tabletLayout && editMode) {
+                            Text("History", color = green, fontWeight = FontWeight.SemiBold)
+                            historyActions()
+                        }
                     }
                 }
             }
         }
     ) {
-    Column(Modifier.fillMaxSize()) {
+    val tabControlsSheetPeekHeight = if (tabletLayout) 64.dp else 72.dp
+    val tabControlsSheetState = rememberBottomSheetScaffoldState()
+    val tabControlsVisibleHeight = when {
+        controlsSheetMaxHeight <= 0.dp || tabletLandscape -> 0.dp
+        tabControlsSheetState.bottomSheetState.currentValue == SheetValue.Expanded -> controlsSheetMaxHeight
+        else -> tabControlsSheetPeekHeight
+    }
+    LaunchedEffect(initialControlsExpanded, phoneLandscape, tabletLayout, tabletLandscape) {
+        if (initialControlsExpanded && !phoneLandscape && !tabletLandscape && (phoneLayout || tabletLayout)) {
+            tabControlsSheetState.bottomSheetState.expand()
+        }
+    }
+    val tabPullupControls: @Composable ColumnScope.() -> Unit = {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .heightIn(max = controlsSheetMaxHeight)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    phonePlaybackButton()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Note entry", modifier = Modifier.weight(1f), color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        TextButton(
+                            onClick = deleteSelectedNotes,
+                            enabled = editMode && notePositionsToDelete.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.semantics {
+                                contentDescription = when (notePositionsToDelete.size) {
+                                    0 -> "Delete selected notes, no note selected"
+                                    1 -> "Delete selected note"
+                                    else -> "Delete ${notePositionsToDelete.size} selected notes"
+                                }
+                            }
+                        ) {
+                            Text(when (notePositionsToDelete.size) {
+                                0 -> "Delete"
+                                1 -> "Delete note"
+                                else -> "Delete ${notePositionsToDelete.size}"
+                            }, fontSize = 11.sp)
+                        }
+                    }
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        EditModeToggle(editMode, onEditModeChange)
+                        if (editMode) {
+                            OutlinedButton(onClick = { selectMode = !selectMode }) {
+                                Text(if (selectMode) "Select mode on" else "Select notes")
+                            }
+                        }
+                    }
+                    if (editMode) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            OutlinedButton(
+                                onClick = { entryFret = (entryFret - 1).coerceAtLeast(0) },
+                                enabled = entryFret > 0,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text("−") }
+                            Text("Fret $entryFret", modifier = Modifier.padding(horizontal = 4.dp), color = ink, fontSize = 13.sp)
+                            OutlinedButton(
+                                onClick = { entryFret = (entryFret + 1).coerceAtMost(24) },
+                                enabled = entryFret < 24,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text("+") }
+                            }
+                            Box {
+                            OutlinedButton(
+                                onClick = { showLengthMenu = true },
+                                modifier = Modifier.semantics { contentDescription = "Note duration: ${legacyLengthLabel(selectedLengthCode)}" },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                DurationGlyphIcon(selectedLengthCode, Modifier.size(22.dp, 20.dp))
+                                Text(" ▾", fontSize = 12.sp)
+                            }
+                            DropdownMenu(expanded = showLengthMenu, onDismissRequest = {
+                                showLengthMenu = false
+                                durationMenuTargets = emptySet()
+                            }) {
+                                (1..12).forEach { code ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                DurationGlyphIcon(code, Modifier.size(28.dp, 24.dp))
+                                                Text(legacyLengthLabel(code))
+                                            }
+                                        },
+                                        onClick = {
+                                            selectedLengthCode = code
+                                            if (selectedRestEvent >= 0) onSetRestLength(selectedRestEvent, code)
+                                            else if (selectedNotes.isNotEmpty()) onSetLength(selectedNotes, code)
+                                            else if (selectedEvent >= 0 && selectedString >= 0) onSetLength(setOf(NotePosition(selectedEvent, selectedString)), code)
+                                            durationMenuTargets = emptySet()
+                                            showLengthMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            if (selectMode) "Draw around notes to add them; tap a selected note to remove it."
+                            else "Tap a string line to add at the next time slot; tap between notes to insert.",
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp),
+                            color = muted,
+                            fontSize = 11.sp
+                        )
+                        if (unplayableNoteCount > 0) {
+                            Text("$unplayableNoteCount invalid fret${if (unplayableNoteCount == 1) "" else "s"}: correct before playback or MusicXML export.", color = error, fontSize = 11.sp)
+                        }
+                    } else {
+                        Text("Turn on Edit mode to add, move, or change notes.", Modifier.padding(horizontal = 4.dp), color = muted, fontSize = 11.sp)
+                    }
+                }
+                if (editMode) {
+                    Text("Editing", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    if (tabletLayout) historyActions()
+                    editorActionButtons(true)
+                }
+                Text("Playback", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                phonePlaybackOptions()
+                if (editMode) {
+                    Text("Recording", Modifier.padding(start = 12.dp, top = 12.dp), color = green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    phoneRecordingControls()
+                }
+        }
+        }
+    }
+    val tabScreenContent: @Composable ColumnScope.() -> Unit = {
         Card(
             modifier = Modifier.weight(1f),
             colors = CardDefaults.cardColors(containerColor = surface),
             shape = RoundedCornerShape(16.dp)
         ) {
             Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                        .padding(horizontal = if (document.events.isEmpty()) 10.dp else 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PartSelector(document, onSelectPart, onAddPart, onSetPartProgram)
-                    if (!phoneLayout) {
+                if (phoneLayout) {
+                    if (phoneLayout) {
+                        val programName = GeneralMidiPrograms.namesFor(document.activePart)
+                            .getOrElse(document.activePart.midiProgram) { "Unknown" }
+                        PhoneCollapsibleControlSection(
+                            title = "Instrument",
+                            summary = "${document.activePart.name} · $programName",
+                            preferenceKey = if (phoneLandscape) "phoneTabInstrumentControlsExpandedLandscape" else "phoneTabInstrumentControlsExpandedV2",
+                            initiallyExpanded = false,
+                        ) {
+                            PartSelector(document, onSelectPart, onAddPart, onSetPartProgram, compactLayout = true)
+                        }
+                    } else {
+                        PartSelector(document, onSelectPart, onAddPart, onSetPartProgram, compactLayout = true)
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                            .padding(horizontal = if (document.events.isEmpty()) 10.dp else 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PartSelector(document, onSelectPart, onAddPart, onSetPartProgram)
                         NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
                         Text("Click empty position to set play start · select notes to loop · drag up/down: string · left/right: fret", fontSize = 12.sp, color = muted)
                     }
@@ -970,57 +1513,90 @@ private fun EditorPage(
                 Spacer(Modifier.height(if (document.events.isEmpty()) 4.dp else 12.dp))
                 Column(
                     Modifier.fillMaxWidth().weight(1f)
+                        .testTag("tablature-score-viewport")
+                        .onGloballyPositioned {
+                            staffViewportTopOnScreen = it.positionInRoot().y
+                            staffViewportHeightPx = it.size.height
+                        }
                         .verticalScroll(staffScrollState)
-                        .onGloballyPositioned { staffViewportTopOnScreen = it.positionInRoot().y }
                         .padding(if (document.events.isEmpty()) 10.dp else 16.dp)
                 ) {
                     if (document.events.isEmpty()) {
+                        val emptyStringGap = tabStringGap
+                        val emptySystemHeight = maxOf(tabSystemMinHeight, tabSystemVerticalPadding + emptyStringGap * (document.tuning.size - 1))
+                        val emptySystemHeightPx = with(LocalDensity.current) { emptySystemHeight.roundToPx() }
+                        val emptySystems = scoreSystemCountForViewport(
+                            staffViewportHeightPx,
+                            emptySystemHeightPx,
+                            includePartialSystem = phoneLandscape,
+                            maxSystems = maxVisibleScoreSystems
+                        )
                         Canvas(
-                                Modifier.fillMaxWidth().height(maxOf(206.dp, 52.dp + 32.dp * (document.tuning.size - 1))).background(paper, RoundedCornerShape(12.dp))
-                                    .pointerInput(addNoteMode, markerPlacement, selectedLengthCode, document.tuning) {
+                                Modifier.fillMaxWidth().height(emptySystemHeight * emptySystems)
+                                    .background(paper, RoundedCornerShape(12.dp))
+                                    .testTag("tablature-score")
+                                    .semantics {
+                                        contentDescription = scoreContentDescription
+                                    }
+                                    .pointerInput(editMode, selectMode, markerPlacement, selectedLengthCode, entryFret, document.tuning, emptyStringGap) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
-                                            val string = ((down.position.y - 26.dp.toPx()) / 32.dp.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                            val systemHeightPx = emptySystemHeight.toPx()
+                                            val system = (down.position.y / systemHeightPx).toInt().coerceIn(0, emptySystems - 1)
+                                            val localY = down.position.y - system * systemHeightPx
+                                            val string = ((localY - tabStringTop.toPx()) / emptyStringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                             val left = 38.dp.toPx()
                                             val columnGap = 62.dp.toPx()
-                                            val event = (((down.position.x - left) / columnGap).roundToInt() - 1).coerceAtLeast(0)
-                                            onSetPlaybackStart(event)
-                                            when (markerPlacement) {
-                                                MarkerPlacement.BAR -> {
-                                                    onAddBar(event)
-                                                    selectedBarEvent = event
-                                                    selectedNotes = emptySet()
-                                                    markerPlacement = null
-                                                }
-                                                MarkerPlacement.REPEAT_START -> {
-                                                    onAddRepeatStart(event)
-                                                    selectedBarEvent = event
-                                                    selectedNotes = emptySet()
-                                                    markerPlacement = null
-                                                }
-                                                MarkerPlacement.REPEAT_END -> {
-                                                    onAddRepeatEnd(event)
-                                                    selectedBarEvent = event
-                                                    selectedNotes = emptySet()
-                                                    markerPlacement = null
-                                                }
-                                                null -> if (addNoteMode) {
-                                                    onAdd(event, string, 0, selectedLengthCode)
-                                                    selectedBarEvent = -1
-                                                } else {
-                                                    selectedBarEvent = -1
-                                                    onSelect(-1, -1)
+                                            val columnsPerSystem = ((size.width - left - 8.dp.toPx()) / columnGap).toInt().coerceAtLeast(1)
+                                            val localEvent = (((down.position.x - left) / columnGap).roundToInt() - 1).coerceIn(0, columnsPerSystem - 1)
+                                            val event = system * columnsPerSystem + localEvent
+                                            val pastSlop = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                                            if (pastSlop == null) {
+                                                onSetPlaybackStart(event)
+                                                when (markerPlacement) {
+                                                    MarkerPlacement.BAR -> {
+                                                        onAddBar(event)
+                                                        selectedBarEvent = event
+                                                        selectedNotes = emptySet()
+                                                        markerPlacement = null
+                                                    }
+                                                    MarkerPlacement.REPEAT_START -> {
+                                                        onAddRepeatStart(event)
+                                                        selectedBarEvent = event
+                                                        selectedNotes = emptySet()
+                                                        markerPlacement = null
+                                                    }
+                                                    MarkerPlacement.REPEAT_END -> {
+                                                        onAddRepeatEnd(event)
+                                                        selectedBarEvent = event
+                                                        selectedNotes = emptySet()
+                                                        markerPlacement = null
+                                                    }
+                                                    null -> {
+                                                        selectedBarEvent = -1
+                                                        if (editMode && !selectMode) {
+                                                            onAdd(event, string, entryFret, selectedLengthCode, false)
+                                                        } else if (!editMode) {
+                                                            selectedNotes = emptySet()
+                                                            onSelect(-1, -1)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                             ) {
-                                val rowGap = 32.dp.toPx()
+                                val systemHeightPx = emptySystemHeight.toPx()
+                                val rowGap = emptyStringGap.toPx()
                                 val left = 38.dp.toPx()
-                                document.tuning.forEachIndexed { string, _ ->
-                                    val y = 26.dp.toPx() + rowGap * string
-                                    drawLine(line, Offset(left, y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 1.4f)
-                                    drawText(textMeasurer, stringLabel(document.activePart, string, naming), Offset(5f, y - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 12.sp))
+                                repeat(emptySystems) { system ->
+                                    val top = system * systemHeightPx
+                                    if (system > 0) drawLine(muted.copy(alpha = 0.22f), Offset(0f, top), Offset(size.width, top), 1f)
+                                    document.tuning.forEachIndexed { string, _ ->
+                                        val y = top + tabStringTop.toPx() + rowGap * string
+                                        drawLine(stringLine, Offset(left, y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 1.7f)
+                                        drawText(textMeasurer, stringLabel(document.activePart, string, naming), Offset(5f, y - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 12.sp))
+                                    }
                                 }
                             }
                     } else {
@@ -1033,8 +1609,16 @@ private fun EditorPage(
                             val colGapPx = with(density) { 62.dp.toPx() }
                             val leftPx = with(density) { 38.dp.toPx() }
                             val columnsPerSystem = ((constraints.maxWidth.toFloat() - leftPx - with(density) { 8.dp.toPx() }) / colGapPx).toInt().coerceAtLeast(1)
-                            val systems = ((document.events.size + columnsPerSystem - 1) / columnsPerSystem).coerceAtLeast(1)
-                            val systemHeight = maxOf(206.dp, 52.dp + 32.dp * (document.tuning.size - 1))
+                            val scoreSystems = ((document.events.size + columnsPerSystem - 1) / columnsPerSystem).coerceAtLeast(1)
+                            val systemHeight = maxOf(tabSystemMinHeight, tabSystemVerticalPadding + tabStringGap * (document.tuning.size - 1))
+                            val visibleSystems = scoreSystemCountForViewport(
+                                staffViewportHeightPx,
+                                with(density) { systemHeight.roundToPx() },
+                                includePartialSystem = phoneLandscape,
+                                maxSystems = maxVisibleScoreSystems
+                            )
+                            val systems = maxOf(scoreSystems + if (editMode) 1 else 0, visibleSystems)
+                            val stringGap = tabStringGap
                             LaunchedEffect(playingEventIndex, columnsPerSystem, systemHeight) {
                                 val activeSystem = if (playingEventIndex < 0) -1 else (playingEventIndex / columnsPerSystem).coerceIn(0, systems - 1)
                                 if (activeSystem >= 0) {
@@ -1057,6 +1641,10 @@ private fun EditorPage(
                                 }
                             }
                             Canvas(Modifier.fillMaxWidth().height(systemHeight * systems)
+                                .testTag("tablature-score")
+                                .semantics {
+                                    contentDescription = scoreContentDescription
+                                }
                                 .focusRequester(editorFocusRequester)
                                 .focusable()
                                 .onKeyEvent { keyEvent ->
@@ -1067,13 +1655,13 @@ private fun EditorPage(
                                         Key.Eight, Key.NumPad8 -> 7
                                         else -> null
                                     } else null
-                                    if (code != null && selectedNotes.isNotEmpty()) {
+                                    if (editMode && code != null && selectedNotes.isNotEmpty()) {
                                         selectedLengthCode = code
                                         onSetLength(selectedNotes, code)
                                         true
                                     } else false
                                 }
-                                .pointerInput(document, columnsPerSystem, addNoteMode, markerPlacement, selectedLengthCode, selectedRestEvent) {
+                                .pointerInput(document, columnsPerSystem, editMode, markerPlacement, selectedLengthCode, selectedRestEvent, entryFret, phoneLayout, selectMode, selectedNotes) {
                                     awaitEachGesture {
                                         var downEvent = awaitPointerEvent()
                                         while (downEvent.changes.none { it.pressed }) downEvent = awaitPointerEvent()
@@ -1081,11 +1669,20 @@ private fun EditorPage(
                                         val system = (down.position.y / systemHeight.toPx()).toInt().coerceIn(0, systems - 1)
                                         val localColumn = ((down.position.x - leftPx) / colGapPx).roundToInt() - 1
                                         val rawEvent = system * columnsPerSystem + localColumn
-                                        val startEvent = if (addNoteMode || markerPlacement != null) rawEvent.coerceAtLeast(0) else rawEvent.coerceIn(0, document.events.lastIndex.coerceAtLeast(0))
+                                        val slotPosition = (down.position.x - leftPx) / colGapPx
+                                        val nearestEvent = slotPosition.roundToInt() - 1
+                                        val nearestCenterX = leftPx + colGapPx * (nearestEvent + 1)
+                                        val insertAtNewEvent = editMode && document.events.isNotEmpty() &&
+                                            kotlin.math.abs(down.position.x - nearestCenterX) > colGapPx * 0.28f
+                                        val startEvent = when {
+                                            insertAtNewEvent -> (system * columnsPerSystem + slotPosition.toInt()).coerceIn(0, document.events.size)
+                                            editMode || markerPlacement != null -> rawEvent.coerceAtLeast(0)
+                                            else -> rawEvent.coerceIn(0, document.events.lastIndex.coerceAtLeast(0))
+                                        }
                                         val localY = down.position.y - system * systemHeight.toPx()
-                                        val startString = ((localY - 26.dp.toPx()) / (32.dp.toPx())).roundToInt().coerceIn(0, document.tuning.lastIndex)
-                                        if (downEvent.buttons.isSecondaryPressed) {
-                                            val hit = nearestNoteAt(document, down.position, systemHeight.toPx(), leftPx, colGapPx, columnsPerSystem, 26.dp.toPx(), 32.dp.toPx(), 22.dp.toPx())
+                                        val startString = ((localY - tabStringTop.toPx()) / stringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                        if (editMode && downEvent.buttons.isSecondaryPressed) {
+                                            val hit = nearestNoteAt(document, down.position, systemHeight.toPx(), leftPx, colGapPx, columnsPerSystem, tabStringTop.toPx(), stringGap.toPx(), 22.dp.toPx())
                                             if (hit != null) {
                                                 selectedBarEvent = -1
                                                 selectedNotes = setOf(hit)
@@ -1119,7 +1716,7 @@ private fun EditorPage(
                                         }
                                         editorFocusRequester.requestFocus()
                                         onSetPlaybackStart(startEvent)
-                                        markerPlacement?.let { placement ->
+                                        if (editMode) markerPlacement?.let { placement ->
                                             when (placement) {
                                                 MarkerPlacement.BAR -> onAddBar(startEvent)
                                                 MarkerPlacement.REPEAT_START -> onAddRepeatStart(startEvent)
@@ -1138,7 +1735,7 @@ private fun EditorPage(
                                             val eventSystem = eventIndex / columnsPerSystem
                                             val local = eventIndex % columnsPerSystem
                                             val x = leftPx + colGapPx * (local + 1)
-                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + 32.dp.toPx() * ((document.tuning.size - 1) / 2f)
+                                            val y = eventSystem * systemHeight.toPx() + tabStringTop.toPx() + stringGap.toPx() * ((document.tuning.size - 1) / 2f)
                                             kotlin.math.abs(down.position.x - x) <= 18.dp.toPx() && kotlin.math.abs(down.position.y - y) <= 24.dp.toPx()
                                         }
                                         if (clickedRestEvent != null) {
@@ -1154,7 +1751,7 @@ private fun EditorPage(
                                             return@awaitEachGesture
                                         }
                                         selectedRestEvent = -1
-                                        val clickedRepeatStart = document.events.indices.firstOrNull { eventIndex ->
+                                        val clickedRepeatStart = if (editMode) document.events.indices.firstOrNull { eventIndex ->
                                             val event = document.events[eventIndex]
                                             if (!event.repeatStartBefore) false else {
                                                 val local = eventIndex % columnsPerSystem
@@ -1163,8 +1760,8 @@ private fun EditorPage(
                                                 val lineBottom = minOf(214.dp.toPx(), systemHeight.toPx() - 4.dp.toPx())
                                                 kotlin.math.abs(down.position.x - x) <= 12.dp.toPx() && localClickY in 8.dp.toPx()..lineBottom
                                             }
-                                        }
-                                        val clickedBar = clickedRepeatStart ?: document.events.indices.firstOrNull { eventIndex ->
+                                        } else null
+                                        val clickedBar = clickedRepeatStart ?: if (editMode) document.events.indices.firstOrNull { eventIndex ->
                                             val event = document.events[eventIndex]
                                             val eventSystem = eventIndex / columnsPerSystem
                                             val local = eventIndex % columnsPerSystem
@@ -1174,7 +1771,7 @@ private fun EditorPage(
                                             val withinLine = localClickY in 8.dp.toPx()..lineBottom
                                             val onEnd = (event.barAfter || event.repeatEndAfter) && kotlin.math.abs(down.position.x - (x + colGapPx / 2)) <= 12.dp.toPx()
                                             withinLine && onEnd
-                                        }
+                                        } else null
                                         if (clickedBar != null) {
                                             if (selectedBarEvent == clickedBar) {
                                                 selectedBarEvent = -1
@@ -1198,14 +1795,51 @@ private fun EditorPage(
                                             }
                                             return@awaitEachGesture
                                         }
-                                        val hasNote = document.events.getOrNull(startEvent)?.let { it.restDurationUnits == null && it.frets.getOrNull(startString) != null } == true
+                                        val hasNote = !insertAtNewEvent && document.events.getOrNull(startEvent)
+                                            ?.let { it.restDurationUnits == null && it.frets.getOrNull(startString) != null } == true
+                                        var lastAuditionedFret = document.events.getOrNull(startEvent)?.frets?.getOrNull(startString) ?: -1
+                                        fun auditionFretPreview(isHorizontalDrag: Boolean) {
+                                            if (isHorizontalDrag && dragTargetFret in 0..36 && dragTargetFret != lastAuditionedFret) {
+                                                lastAuditionedFret = dragTargetFret
+                                                onAuditionFret(startString, dragTargetFret)
+                                            }
+                                        }
                                         heldNote = NotePosition(startEvent, startString).takeIf { hasNote }
                                         var draggingNote = false
+                                        var draggingSelection = false
                                         var selectingRectangle = false
+                                        var selectingLasso = false
+                                        var scrollingStaff = false
                                         var rectangleEnd = down.position
+                                        val lassoPoints = mutableListOf(down.position)
                                         var noteDragDelta = Offset.Zero
+                                        fun updateGroupDragPreview(delta: Offset) {
+                                            groupDragFretDelta = if (kotlin.math.abs(delta.x) > kotlin.math.abs(delta.y)) {
+                                                (delta.x / 20.dp.toPx()).roundToInt()
+                                            } else 0
+                                            groupDragStringDelta = if (kotlin.math.abs(delta.y) >= kotlin.math.abs(delta.x)) {
+                                                (delta.y / stringGap.toPx()).roundToInt()
+                                            } else 0
+                                        }
+                                        var crossedTouchSlop = false
                                         val pastSlop = awaitTouchSlopOrCancellation(down.id) { change, _ ->
-                                            if (hasNote) {
+                                            crossedTouchSlop = true
+                                            val delta = change.position - down.position
+                                            if (phoneLayout && !selectMode && !hasNote && kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) {
+                                                scrollingStaff = true
+                                            } else if (hasNote && editMode && selectedNotes.size > 1 && NotePosition(startEvent, startString) in selectedNotes) {
+                                                draggingSelection = true
+                                                groupDragActive = true
+                                                onSelect(startEvent, startString)
+                                                noteDragDelta = delta
+                                                updateGroupDragPreview(delta)
+                                                change.consume()
+                                            } else if (IsAndroidPlatform && selectMode) {
+                                                selectingLasso = true
+                                                lassoPoints += change.position
+                                                selectionLasso = lassoPoints.toList()
+                                                change.consume()
+                                            } else if (hasNote && editMode) {
                                                 draggingNote = true
                                                 onSelect(startEvent, startString)
                                                 // The first movement that crosses touch slop may also be the
@@ -1215,7 +1849,7 @@ private fun EditorPage(
                                                 val targetLocalY = change.position.y - targetSystem * systemHeight.toPx()
                                                 val horizontalDrag = kotlin.math.abs(noteDragDelta.x) > kotlin.math.abs(noteDragDelta.y)
                                                 dragTargetString = if (!horizontalDrag) {
-                                                    ((targetLocalY - 26.dp.toPx()) / 32.dp.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                                    ((targetLocalY - tabStringTop.toPx()) / stringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                                 } else startString
                                                 val originalFret = document.events.getOrNull(startEvent)?.frets?.getOrNull(startString)
                                                 val fretDelta = (noteDragDelta.x / 20.dp.toPx()).roundToInt()
@@ -1225,37 +1859,65 @@ private fun EditorPage(
                                                     dragTargetString in document.tuning.indices -> originalFret + document.tuning[startString] - document.tuning[dragTargetString]
                                                     else -> -1
                                                 }
-                                            } else {
+                                                auditionFretPreview(horizontalDrag)
+                                                change.consume()
+                                            } else if (hasNote && phoneLayout) {
+                                                scrollingStaff = kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)
+                                            } else if (!hasNote && !phoneLayout) {
                                                 selectingRectangle = true
                                                 selectionRect = Rect(
                                                     minOf(down.position.x, change.position.x), minOf(down.position.y, change.position.y),
                                                     maxOf(down.position.x, change.position.x), maxOf(down.position.y, change.position.y)
                                                 )
+                                                change.consume()
                                             }
-                                            change.consume()
                                         }
-                                        if (pastSlop == null) {
-                                            if (addNoteMode && !hasNote) {
-                                                onAdd(startEvent, startString, 0, selectedLengthCode)
+                                        if (scrollingStaff) return@awaitEachGesture
+                                        // A drag on an empty staff can intentionally remain unconsumed so the
+                                        // parent scroll view can handle it. It still must never fall through
+                                        // to the discrete-tap note-entry action.
+                                        if (pastSlop == null && !crossedTouchSlop) {
+                                            if (IsAndroidPlatform && selectMode && hasNote) {
+                                                val tapped = NotePosition(startEvent, startString)
+                                                selectedNotes = if (tapped in selectedNotes) selectedNotes - tapped else selectedNotes + tapped
+                                                selectedBarEvent = -1
+                                                onSelect(startEvent, startString)
+                                            } else if (editMode && !selectMode && !hasNote) {
+                                                onAdd(startEvent, startString, entryFret, selectedLengthCode, insertAtNewEvent)
                                                 selectedNotes = setOf(NotePosition(startEvent, startString))
                                                 selectedRestEvent = -1
                                                 selectedBarEvent = -1
                                             } else if (hasNote && !draggingNote) {
                                                 selectedBarEvent = -1
                                                 onSelect(startEvent, startString)
-                                                selectedNotes = setOf(NotePosition(startEvent, startString))
+                                                val tapped = NotePosition(startEvent, startString)
+                                                selectedNotes = setOf(tapped)
                                                 editorFocusRequester.requestFocus()
                                             } else {
                                                 selectedBarEvent = -1
                                                 onSelect(-1, -1)
                                                 selectedNotes = emptySet()
                                             }
-                                        } else if (draggingNote) {
+                                        } else if (draggingSelection && editMode) {
+                                            drag(down.id) { change ->
+                                                noteDragDelta = change.position - down.position
+                                                updateGroupDragPreview(noteDragDelta)
+                                                change.consume()
+                                            }
+                                            if (groupDragFretDelta != 0) {
+                                                selectedNotes = onTransposeSelectedNotes(selectedNotes, groupDragFretDelta)
+                                            } else if (groupDragStringDelta != 0) {
+                                                selectedNotes = onMoveDirection(selectedNotes, groupDragStringDelta)
+                                            }
+                                            groupDragActive = false
+                                            groupDragFretDelta = 0
+                                            groupDragStringDelta = 0
+                                        } else if (draggingNote && editMode) {
                                             drag(down.id) { change ->
                                                 noteDragDelta = change.position - down.position
                                                 val targetSystem = (change.position.y / systemHeight.toPx()).toInt().coerceIn(0, systems - 1)
                                                 val targetLocalY = change.position.y - targetSystem * systemHeight.toPx()
-                                                val target = ((targetLocalY - 26.dp.toPx()) / 32.dp.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
+                                                val target = ((targetLocalY - tabStringTop.toPx()) / stringGap.toPx()).roundToInt().coerceIn(0, document.tuning.lastIndex)
                                                 val horizontalDrag = kotlin.math.abs(noteDragDelta.x) > kotlin.math.abs(noteDragDelta.y)
                                                 dragTargetString = if (horizontalDrag) startString else target
                                                 val originalFret = document.events.getOrNull(startEvent)?.frets?.getOrNull(startString)
@@ -1266,6 +1928,7 @@ private fun EditorPage(
                                                     dragTargetString in document.tuning.indices -> originalFret + document.tuning[startString] - document.tuning[dragTargetString]
                                                     else -> -1
                                                 }
+                                                auditionFretPreview(horizontalDrag)
                                                 change.consume()
                                             }
                                             if (kotlin.math.abs(noteDragDelta.x) > kotlin.math.abs(noteDragDelta.y)) {
@@ -1283,6 +1946,32 @@ private fun EditorPage(
                                             }
                                             dragTargetString = -1
                                             dragTargetFret = -1
+                                        } else if (selectingLasso) {
+                                            drag(down.id) { change ->
+                                                val point = change.position
+                                                val lastPoint = lassoPoints.lastOrNull()
+                                                if (lastPoint == null || (point - lastPoint).getDistance() >= 6.dp.toPx()) {
+                                                    lassoPoints += point
+                                                    selectionLasso = lassoPoints.toList()
+                                                }
+                                                change.consume()
+                                            }
+                                            if (lassoPoints.size >= 3) {
+                                                val added = document.events.flatMapIndexed { eventIndex, event ->
+                                                    if (event.restDurationUnits != null) return@flatMapIndexed emptyList()
+                                                    val eventSystem = eventIndex / columnsPerSystem
+                                                    val local = eventIndex % columnsPerSystem
+                                                    val x = leftPx + colGapPx * (local + 1)
+                                                    event.frets.mapIndexedNotNull { stringIndex, fret ->
+                                                        if (fret == null) null else {
+                                                            val y = eventSystem * systemHeight.toPx() + tabStringTop.toPx() + stringGap.toPx() * stringIndex
+                                                            NotePosition(eventIndex, stringIndex).takeIf { pointInPolygon(Offset(x, y), lassoPoints) }
+                                                        }
+                                                    }
+                                                }.toSet()
+                                                selectedNotes = selectedNotes + added
+                                            }
+                                            selectionLasso = null
                                         } else if (selectingRectangle) {
                                             drag(down.id) { change ->
                                                 rectangleEnd = change.position
@@ -1301,12 +1990,12 @@ private fun EditorPage(
                                                     val x = leftPx + colGapPx * (local + 1)
                                                     event.frets.mapIndexedNotNull { stringIndex, fret ->
                                                         if (fret == null) null else {
-                                                            val y = eventSystem * systemHeight.toPx() + 26.dp.toPx() + 32.dp.toPx() * stringIndex
+                                                            val y = eventSystem * systemHeight.toPx() + tabStringTop.toPx() + stringGap.toPx() * stringIndex
                                                             NotePosition(eventIndex, stringIndex).takeIf { x in rect.left..rect.right && y in rect.top..rect.bottom }
                                                         }
                                                     }
                                                 }.toSet()
-                                                selectedNotes = selectedNotes + added
+                                                selectedNotes = added
                                             }
                                             selectionRect = null
                                         }
@@ -1314,14 +2003,14 @@ private fun EditorPage(
                                     }
                                 }) {
                                 val systemHeightPx = systemHeight.toPx()
-                                val rowGap = 32.dp.toPx()
+                                val rowGap = stringGap.toPx()
                                 val left = leftPx
                                 repeat(systems) { system ->
                                     val top = system * systemHeightPx
                                     if (system > 0) drawLine(muted.copy(alpha = 0.22f), Offset(0f, top), Offset(size.width, top), 1f)
                                     for (s in document.tuning.indices) {
-                                        val y = top + 26.dp.toPx() + rowGap * s
-                                        drawLine(line, Offset(left, y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 1.4f)
+                                        val y = top + tabStringTop.toPx() + rowGap * s
+                                        drawLine(stringLine, Offset(left, y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 1.7f)
                                         drawText(textMeasurer, stringLabel(document.activePart, s, naming), Offset(5f, y - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 12.sp))
                                     }
                                 }
@@ -1352,7 +2041,7 @@ private fun EditorPage(
                                         val barBottom = minOf(214.dp.toPx(), systemHeightPx - 4.dp.toPx())
                                         drawLine(repeatColor, Offset(repeatX, top + 8.dp.toPx()), Offset(repeatX, top + barBottom), 3.5f)
                                         drawLine(repeatColor.copy(alpha = 0.75f), Offset(repeatX + 4.dp.toPx(), top + 8.dp.toPx()), Offset(repeatX + 4.dp.toPx(), top + barBottom), 1.5f)
-                                        val dotY = top + 26.dp.toPx() + rowGap * ((document.tuning.size - 1) / 2f)
+                                        val dotY = top + tabStringTop.toPx() + rowGap * ((document.tuning.size - 1) / 2f)
                                         drawCircle(repeatColor, 2.2.dp.toPx(), Offset(repeatX + 8.dp.toPx(), dotY - 4.dp.toPx()))
                                         drawCircle(repeatColor, 2.2.dp.toPx(), Offset(repeatX + 8.dp.toPx(), dotY + 4.dp.toPx()))
                                     }
@@ -1365,14 +2054,14 @@ private fun EditorPage(
                                         }
                                         drawLine(barColor, Offset(repeatX, top + 8.dp.toPx()), Offset(repeatX, top + barBottom), if (event.repeatEndAfter || i == selectedBarEvent) 3.5f else 2f)
                                         if (event.repeatEndAfter) {
-                                            val dotY = top + 26.dp.toPx() + rowGap * ((document.tuning.size - 1) / 2f)
+                                            val dotY = top + tabStringTop.toPx() + rowGap * ((document.tuning.size - 1) / 2f)
                                             drawCircle(barColor, 2.2.dp.toPx(), Offset(repeatX - 8.dp.toPx(), dotY - 4.dp.toPx()))
                                             drawCircle(barColor, 2.2.dp.toPx(), Offset(repeatX - 8.dp.toPx(), dotY + 4.dp.toPx()))
                                             drawText(textMeasurer, "×${event.repeatCount}", Offset(repeatX - 16.dp.toPx(), top + 2.dp.toPx()), style = TextStyle(color = barColor, fontSize = 9.sp, fontWeight = FontWeight.Bold))
                                         }
                                     }
                                     if (event.restDurationUnits != null) {
-                                        val restCenter = Offset(x, top + 26.dp.toPx() + rowGap * ((document.tuning.size - 1) / 2f))
+                                        val restCenter = Offset(x, top + tabStringTop.toPx() + rowGap * ((document.tuning.size - 1) / 2f))
                                         val restColor = if (selectedRestEvent == i || playingEventIndex == i) highlight else green
                                         if (selectedRestEvent == i) {
                                             drawRoundRect(
@@ -1390,15 +2079,23 @@ private fun EditorPage(
                                     }
                                     if (event.restDurationUnits == null) event.frets.forEachIndexed { s, fret ->
                                         if (fret != null) {
-                                            val y = top + 26.dp.toPx() + rowGap * s
+                                            val y = top + tabStringTop.toPx() + rowGap * s
                                             val selected = NotePosition(i, s) in selectedNotes
+                                            val groupPreview = groupDragActive && selected
+                                            val groupTargetString = (s + groupDragStringDelta).takeIf { it in document.tuning.indices } ?: s
+                                            val groupTargetFret = when {
+                                                !groupPreview -> fret
+                                                groupDragFretDelta != 0 -> fret + groupDragFretDelta
+                                                groupDragStringDelta != 0 -> fret + document.tuning[s] - document.tuning[groupTargetString]
+                                                else -> fret
+                                            }
                                             val chosen = i == selectedEvent && s == selectedString
                                             val dropTarget = i == selectedEvent && s == dragTargetString && dragTargetString != selectedString
                                             val fretPreview = chosen && dragTargetString == selectedString && dragTargetFret >= 0
                                             val verticalMovePreview = chosen && dragTargetString in document.tuning.indices && dragTargetString != s
                                             val action = event.actions.getOrNull(s)
                                             // The notehead circle already delimits the fret; do not add notation parentheses.
-                                            val noteLabel = (if (fretPreview) dragTargetFret else fret).toString()
+                                            val noteLabel = (if (fretPreview) dragTargetFret else if (groupPreview) groupTargetFret else fret).toString()
                                             val isPlaying = playingEventIndex == i
                                             val isNextToPlay = upcomingNoteZoomEnabled && nextPlaybackEventIndex == i
                                             val normalRadius = 14.dp.toPx()
@@ -1407,7 +2104,9 @@ private fun EditorPage(
                                                 isNextToPlay -> (18f + anticipationGlow.value * 10f).dp.toPx()
                                                 else -> normalRadius
                                             }
+                                            val invalidFret = fret !in 0..36
                                             val noteFill = when {
+                                                invalidFret -> error
                                                 isPlaying -> highlight
                                                 isNextToPlay -> selection
                                                 fretPreview || selected -> selection
@@ -1416,10 +2115,11 @@ private fun EditorPage(
                                                 else -> surfaceRaised
                                             }
                                             val noteOutline = when {
+                                                invalidFret -> error
                                                 isPlaying || isNextToPlay || fretPreview || selected || dropTarget || chosen -> highlight
                                                 else -> line
                                             }
-                                            val originAlpha = if (verticalMovePreview) 0.30f else 1f
+                                            val originAlpha = if (verticalMovePreview || groupPreview) 0.30f else 1f
                                             if (isPlaying) {
                                                 drawCircle(highlight.copy(alpha = 0.32f), radius = radius + 9.dp.toPx(), center = Offset(x, y))
                                             } else if (isNextToPlay) {
@@ -1441,13 +2141,22 @@ private fun EditorPage(
                                             }
                                             drawText(textMeasurer, noteLabel, Offset(x - labelHalfWidth, y - if (isPlaying) 11.dp.toPx() else 8.dp.toPx()), style = TextStyle(color = ink.copy(alpha = originAlpha), fontSize = labelFontSize, fontWeight = FontWeight.Bold))
                                             if (verticalMovePreview && dragTargetFret in 0..36) {
-                                                val previewY = top + 26.dp.toPx() + rowGap * dragTargetString
+                                                val previewY = top + tabStringTop.toPx() + rowGap * dragTargetString
                                                 val targetEmpty = event.frets.getOrNull(dragTargetString) == null
                                                 val previewFill = if (targetEmpty) selection else surfaceRaised
                                                 drawCircle(previewFill.copy(alpha = 0.94f), radius = radius, center = Offset(x, previewY))
                                                 drawCircle(green, radius = radius, center = Offset(x, previewY), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f))
                                                 val previewLabel = dragTargetFret.toString()
                                                 drawText(textMeasurer, previewLabel, Offset(x - if (previewLabel.length > 2) 11.dp.toPx() else 5.dp.toPx(), previewY - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 11.sp, fontWeight = FontWeight.Bold))
+                                            }
+                                            if (groupPreview && (groupDragFretDelta != 0 || groupDragStringDelta != 0)) {
+                                                val previewY = top + tabStringTop.toPx() + rowGap * groupTargetString
+                                                val targetIsSelected = NotePosition(i, groupTargetString) in selectedNotes
+                                                val targetAvailable = event.frets.getOrNull(groupTargetString) == null || targetIsSelected
+                                                val previewColor = if (groupTargetFret !in 0..36 || !targetAvailable) error else selection
+                                                drawCircle(previewColor.copy(alpha = 0.94f), radius = radius, center = Offset(x, previewY))
+                                                drawCircle(previewColor, radius = radius, center = Offset(x, previewY), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f))
+                                                drawText(textMeasurer, groupTargetFret.toString(), Offset(x - 10.dp.toPx(), previewY - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 11.sp, fontWeight = FontWeight.Bold))
                                             }
                                             if (heldNote == NotePosition(i, s)) {
                                                 drawMoveArrows(Offset(x, y), radius, green)
@@ -1498,15 +2207,172 @@ private fun EditorPage(
                                     drawRect(green.copy(alpha = 0.20f), Offset(rect.left, rect.top), androidx.compose.ui.geometry.Size(rect.width, rect.height))
                                     drawRect(green, Offset(rect.left, rect.top), androidx.compose.ui.geometry.Size(rect.width, rect.height), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f))
                                 }
+                                selectionLasso?.takeIf { it.size > 1 }?.let { points ->
+                                    points.zipWithNext().forEach { (start, end) ->
+                                        drawLine(green, start, end, strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                    }
+                                    drawLine(green, points.last(), points.first(), strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                }
                             }
                         }
                     }
             }
         }
         }
-        if (!phoneLayout) editorActions()
+        if (!phoneLayout && !tabletLayout) editorActions()
+    }
+    if (phoneLayout || (tabletLayout && !tabletLandscape)) {
+        BottomSheetScaffold(
+            modifier = Modifier.navigationBarsPadding(),
+            scaffoldState = tabControlsSheetState,
+            // The Android navigation gesture area overlays the window in edge-to-edge mode.
+            sheetPeekHeight = tabControlsSheetPeekHeight + 24.dp,
+            sheetContainerColor = surface,
+            sheetContentColor = ink,
+            sheetDragHandle = {
+                Column(
+                    Modifier.fillMaxWidth().clickable {
+                        coroutineScope.launch {
+                            val sheet = tabControlsSheetState.bottomSheetState
+                            if (sheet.currentValue == SheetValue.PartiallyExpanded) sheet.expand() else sheet.partialExpand()
+                        }
+                    }.semantics { contentDescription = "Pull up to open Tab controls" },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) { BottomSheetDefaults.DragHandle() }
+            },
+            sheetContent = tabPullupControls
+        ) { innerPadding ->
+            Column(Modifier.fillMaxSize().padding(innerPadding), content = tabScreenContent)
+        }
+    } else if (tabletLandscape) {
+        DismissibleNavigationDrawer(
+            drawerState = tabletLandscapeControlsDrawer,
+            // Keep score-wide horizontal gestures, such as lasso selection, out of the drawer drag detector.
+            gesturesEnabled = false,
+            drawerContent = {
+                DismissibleDrawerSheet(
+                    modifier = Modifier.widthIn(max = 420.dp),
+                    drawerContainerColor = surface
+                ) {
+                    Column(
+                        Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Tab controls", Modifier.weight(1f), color = ink, fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = { coroutineScope.launch { tabletLandscapeControlsDrawer.close() } }) {
+                                Text("Done")
+                            }
+                        }
+                        tabPullupControls()
+                    }
+                }
+            }
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.fillMaxSize().padding(start = 28.dp),
+                    content = tabScreenContent
+                )
+                Box(
+                    Modifier.align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .width(24.dp)
+                        .pointerInput(tabletLandscapeControlsDrawer.currentValue) {
+                            var horizontalDrag = 0f
+                            val dragThreshold = 24.dp.toPx()
+                            detectHorizontalDragGestures(
+                                onHorizontalDrag = { change, dragAmount ->
+                                    horizontalDrag += dragAmount
+                                    change.consume()
+                                },
+                                onDragEnd = {
+                                    when {
+                                        horizontalDrag > dragThreshold && tabletLandscapeControlsDrawer.currentValue == DrawerValue.Closed ->
+                                            coroutineScope.launch { tabletLandscapeControlsDrawer.open() }
+                                        horizontalDrag < -dragThreshold && tabletLandscapeControlsDrawer.currentValue == DrawerValue.Open ->
+                                            coroutineScope.launch { tabletLandscapeControlsDrawer.close() }
+                                    }
+                                },
+                                onDragCancel = { horizontalDrag = 0f }
+                            )
+                        }
+                        .clickable { coroutineScope.launch { tabletLandscapeControlsDrawer.open() } }
+                        .semantics { contentDescription = "Pull out Tab controls" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier.width(4.dp).height(56.dp)
+                            .background(green, RoundedCornerShape(4.dp))
+                    )
+                }
+            }
+        }
+    } else {
+        Column(Modifier.fillMaxSize(), content = tabScreenContent)
     }
     }
+    if (phoneLandscape && showLandscapeControls) {
+        AlertDialog(
+            onDismissRequest = { showLandscapeControls = false },
+            title = {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Menu", Modifier.weight(1f))
+                    TextButton(onClick = { showLandscapeControls = false }) { Text("Done") }
+                }
+            },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
+                    Text("File", color = green, fontWeight = FontWeight.SemiBold)
+                    fileActions()
+                    if (editMode) {
+                        Text("History", color = green, fontWeight = FontWeight.SemiBold)
+                        historyActions()
+                        Text("Recording", color = green, fontWeight = FontWeight.SemiBold)
+                        phoneRecordingControls()
+                    }
+                    Text("Playback", color = green, fontWeight = FontWeight.SemiBold)
+                    phonePlaybackOptions()
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+}
+
+@Composable
+private fun EditModeToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.heightIn(min = 40.dp)
+            .semantics { contentDescription = "Edit mode" }
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Edit mode", fontSize = 13.sp, color = ink)
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+private fun pointInPolygon(point: Offset, polygon: List<Offset>): Boolean {
+    if (polygon.size < 3) return false
+    var inside = false
+    var previous = polygon.last()
+    for (current in polygon) {
+        val crossesScanline = (current.y > point.y) != (previous.y > point.y)
+        if (crossesScanline) {
+            val crossingX = (previous.x - current.x) * (point.y - current.y) / (previous.y - current.y) + current.x
+            if (point.x < crossingX) inside = !inside
+        }
+        previous = current
+    }
+    return inside
 }
 
 @Composable
@@ -1603,6 +2469,21 @@ private fun durationFraction(code: Int): String = when (code) {
     else -> "1/4"
 }
 
+private fun scoreSystemCountForViewport(
+    viewportHeightPx: Int,
+    systemHeightPx: Int,
+    includePartialSystem: Boolean,
+    maxSystems: Int
+): Int {
+    val safeSystemHeightPx = systemHeightPx.coerceAtLeast(1)
+    val count = if (includePartialSystem) {
+        (viewportHeightPx + safeSystemHeightPx - 1) / safeSystemHeightPx
+    } else {
+        viewportHeightPx / safeSystemHeightPx
+    }
+    return count.coerceIn(1, maxSystems)
+}
+
 private fun nearestNoteAt(document: TabDocument, position: Offset, systemHeightPx: Float, leftPx: Float, columnGapPx: Float, columnsPerSystem: Int, rowTopPx: Float, rowGapPx: Float, hitRadiusPx: Float): NotePosition? {
     var closest: NotePosition? = null
     var closestDistance = Float.POSITIVE_INFINITY
@@ -1648,6 +2529,26 @@ private fun lengthCodeForUnits(units: Int, divisions: Int): Int? = (1..12).first
 private fun DurationGlyphIcon(code: Int, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         drawDurationGlyph(code, Offset(size.width / 2f, size.height - 4.dp.toPx()), green, 1.dp.toPx())
+    }
+}
+
+@Composable
+private fun TabMarkerActionIcon(marker: MarkerPlacement) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 2.dp.toPx()
+        val centerX = size.width / 2f
+        val top = 2.dp.toPx()
+        val bottom = size.height - top
+        val barX = if (marker == MarkerPlacement.REPEAT_END) size.width * 0.65f else size.width * 0.35f
+        drawLine(green, Offset(barX, top), Offset(barX, bottom), strokeWidth = stroke)
+        if (marker == MarkerPlacement.BAR) {
+            drawLine(green, Offset(centerX, top), Offset(centerX, bottom), strokeWidth = stroke)
+        } else {
+            val dotsX = if (marker == MarkerPlacement.REPEAT_START) size.width * 0.68f else size.width * 0.32f
+            listOf(size.height * 0.38f, size.height * 0.62f).forEach { y ->
+                drawCircle(green, radius = 1.7.dp.toPx(), center = Offset(dotsX, y))
+            }
+        }
     }
 }
 
@@ -1738,7 +2639,17 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRestGlyph(code:
 }
 
 @Composable
-private fun ChordPage(tuning: List<Int>, database: ChordDatabase, databaseLoaded: Boolean, naming: ChordNamingSystem, namingOverride: ChordNamingSystem?, onNamingOverride: (ChordNamingSystem?) -> Unit) {
+private fun ChordPage(
+    tuning: List<Int>,
+    database: ChordDatabase,
+    databaseLoaded: Boolean,
+    naming: ChordNamingSystem,
+    namingOverride: ChordNamingSystem?,
+    onNamingOverride: (ChordNamingSystem?) -> Unit,
+    compactLandscape: Boolean = false,
+    tablatureStringGap: Dp? = null,
+    compactPortrait: Boolean = false,
+) {
     var selectedFrets by remember(tuning) { mutableStateOf(List<Int?>(tuning.size) { null }) }
     var micPitchGuesses by remember(tuning) { mutableStateOf(emptyList<Int>()) }
     val selectedPitchClasses = remember(tuning, selectedFrets) {
@@ -1756,17 +2667,49 @@ private fun ChordPage(tuning: List<Int>, database: ChordDatabase, databaseLoaded
         val notes = frets.mapIndexedNotNull { string, fret -> fret?.let { ((tuning[string] + it) % 12 + 12) % 12 } }.toSet()
         chordQuery = identifyChord(notes)?.name(naming).orEmpty()
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GuitarInputPanel(GuitarInputMode.CHORD_GUESS, tuning, naming) { pitches, rankedGuess ->
-            micPitchGuesses = pitches
-            rankedGuess?.let { chordQuery = it.name(naming) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val landscape = compactLandscape && maxWidth > maxHeight
+        if (landscape) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GuitarInputPanel(GuitarInputMode.CHORD_GUESS, tuning, naming, compactLandscape = true) { pitches, rankedGuess ->
+                            micPitchGuesses = pitches
+                            rankedGuess?.let { chordQuery = it.name(naming) }
+                        }
+                        ChordBuilderCard(tuning, selectedFrets, selectedPitchClasses, detectedChord, chordQuery, { chordQuery = it }, naming, namingOverride, onNamingOverride, micPitchGuesses,
+                            compactLandscape = true, tablatureStringGap = tablatureStringGap, showChordInput = false,
+                            onFretsChanged = changeBuilderFrets,
+                            possibilities = detectedPossibilities,
+                            onChoosePossibility = { chordQuery = it.name(naming) },
+                            onClear = { changeBuilderFrets(List(tuning.size) { null }) })
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = chordQuery, onValueChange = { chordQuery = it }, placeholder = { Text("Name a chord") }, singleLine = true, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
+                        ChordLookupPanel(
+                            searchedChord, voicings, databaseLoaded, changeBuilderFrets, naming,
+                            onChooseChord = { chordQuery = it.name(naming) }
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(if (compactPortrait) 6.dp else 12.dp)) {
+                GuitarInputPanel(GuitarInputMode.CHORD_GUESS, tuning, naming, compactPortrait = compactPortrait) { pitches, rankedGuess ->
+                    micPitchGuesses = pitches
+                    rankedGuess?.let { chordQuery = it.name(naming) }
+                }
+                ChordBuilderCard(tuning, selectedFrets, selectedPitchClasses, detectedChord, chordQuery, { chordQuery = it }, naming, namingOverride, onNamingOverride, micPitchGuesses, tablatureStringGap = tablatureStringGap, compactPortrait = compactPortrait,
+                    onFretsChanged = changeBuilderFrets,
+                    possibilities = detectedPossibilities,
+                    onChoosePossibility = { chordQuery = it.name(naming) },
+                    onClear = { changeBuilderFrets(List(tuning.size) { null }) })
+                ChordLookupPanel(
+                    searchedChord, voicings, databaseLoaded, changeBuilderFrets, naming,
+                    onChooseChord = { chordQuery = it.name(naming) }
+                )
+            }
         }
-        ChordBuilderCard(tuning, selectedFrets, selectedPitchClasses, detectedChord, chordQuery, { chordQuery = it }, naming, namingOverride, onNamingOverride, micPitchGuesses,
-            onFretsChanged = changeBuilderFrets,
-            possibilities = detectedPossibilities,
-            onChoosePossibility = { chordQuery = it.name(naming) },
-            onClear = { changeBuilderFrets(List(tuning.size) { null }) })
-        ChordLookupPanel(searchedChord, voicings, databaseLoaded, changeBuilderFrets, naming)
     }
 }
 
@@ -1776,9 +2719,28 @@ private fun ChordLookupPanel(
     voicings: List<ChordVoicing>,
     databaseLoaded: Boolean,
     onLoadShape: (List<Int?>) -> Unit,
-    naming: ChordNamingSystem
+    naming: ChordNamingSystem,
+    onChooseChord: (ChordSymbol) -> Unit = {},
+    showStarterChords: Boolean = true
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (chord == null && showStarterChords) {
+            Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Chord shapes", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold)
+                    Text("Type a chord above or start with a common shape.", fontSize = 13.sp, color = muted)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf("C", "G", "D", "A", "E", "Am", "Em", "Dm", "Cm").mapNotNull { parseChordSymbol(it, naming) }.forEach { suggestion ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { onChooseChord(suggestion) },
+                                label = { Text(suggestion.name(naming)) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
         chord?.let {
             Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -1813,6 +2775,10 @@ private fun ChordBuilderCard(
     namingOverride: ChordNamingSystem?,
     onNamingOverride: (ChordNamingSystem?) -> Unit,
     micPitchGuesses: List<Int>,
+    compactLandscape: Boolean = false,
+    tablatureStringGap: Dp? = null,
+    compactPortrait: Boolean = false,
+    showChordInput: Boolean = true,
     onFretsChanged: (List<Int?>) -> Unit,
     possibilities: List<ChordSymbol>,
     onChoosePossibility: (ChordSymbol) -> Unit,
@@ -1824,8 +2790,19 @@ private fun ChordBuilderCard(
     val chartLabelWidth = 64.dp
     val fretCellWidth = 58.dp
     Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().padding(if (compactLandscape) 8.dp else if (compactPortrait) 12.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 2.dp else 0.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+              val compactHeader = compactLandscape || maxWidth < 600.dp
+              if (compactHeader) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  if (showChordInput) OutlinedTextField(value = chordQuery, onValueChange = onChordQueryChange, placeholder = { Text("Name a chord") }, singleLine = true, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NamingSelector("Chord names", namingOverride, inherited = naming, onSelect = onNamingOverride)
+                    Text("${selectedFrets.count { it != null }} / ${tuning.size}", fontSize = 12.sp, color = muted)
+                    TextButton(onClick = { showInstructions = !showInstructions }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text(if (showInstructions) "Hide help" else "How to", fontSize = 12.sp) }
+                  }
+                }
+              } else Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = chordQuery,
                     onValueChange = onChordQueryChange,
@@ -1840,40 +2817,55 @@ private fun ChordBuilderCard(
                 TextButton(onClick = { showInstructions = !showInstructions }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                     Text(if (showInstructions) "Hide help" else "How to", fontSize = 12.sp)
                 }
+              }
             }
             if (showInstructions) {
                 Text("Tap a fret for each string. Fret 0 is open; tap × to mute a string. A matching chord name appears below.", fontSize = 12.sp, color = muted)
             }
-            Text(
+            if (!compactLandscape || micPitchGuesses.isNotEmpty()) Text(
                 if (micPitchGuesses.isEmpty()) "Mic pitch guesses · none detected" else
                     "Mic pitch guesses · orange · ${micPitchGuesses.sorted().joinToString(" · ") { "${noteName(it, naming)} (${it})" }}",
                 fontSize = 11.sp,
-                color = if (micPitchGuesses.isEmpty()) muted else Color(0xFFE6A34C)
+                color = if (micPitchGuesses.isEmpty()) muted else Color(0xFFE6A34C),
+                maxLines = if (compactLandscape) 1 else Int.MAX_VALUE
             )
-            Spacer(Modifier.height(4.dp))
-            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                Canvas(Modifier.width(chartLabelWidth + fretCellWidth * 13).height((tuning.size * 48 + 38).dp).pointerInput(tuning, selectedFrets) {
+            Spacer(Modifier.height(if (compactPortrait) 2.dp else 4.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val responsivePhoneChart = maxWidth < 600.dp
+                val labelWidthDp = if (responsivePhoneChart) 42.dp else chartLabelWidth
+                val cellWidthDp = if (responsivePhoneChart) ((maxWidth - labelWidthDp) / 13).coerceAtLeast(22.dp) else fretCellWidth
+                val rowHeightDp = when {
+                    compactLandscape -> tablatureStringGap ?: 20.dp
+                    compactPortrait -> 42.dp
+                    tablatureStringGap != null -> maxOf(tablatureStringGap, 48.dp)
+                    responsivePhoneChart -> 42.dp
+                    else -> 48.dp
+                }
+                val stringTopDp = if (tablatureStringGap != null) 24.dp else 0.dp
+                val chartHeight = if (tablatureStringGap != null) stringTopDp + rowHeightDp * (tuning.size - 1).toFloat() + 20.dp else rowHeightDp * tuning.size.toFloat() + 38.dp
+                Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                Canvas(Modifier.width(labelWidthDp + cellWidthDp * 13f).height(chartHeight).pointerInput(tuning, selectedFrets, cellWidthDp, rowHeightDp, stringTopDp) {
                     detectTapGestures { tap ->
-                        val rowGap = size.height / (tuning.size + 1)
-                        val string = ((tap.y / rowGap).roundToInt() - 1).coerceIn(0, tuning.lastIndex)
-                        val labelWidthPx = chartLabelWidth.toPx()
-                        val fret = if (tap.x < labelWidthPx) null else ((tap.x - labelWidthPx) / fretCellWidth.toPx()).toInt().coerceIn(0, 12)
+                        val rowGap = rowHeightDp.toPx()
+                        val string = ((tap.y - stringTopDp.toPx()) / rowGap).roundToInt().coerceIn(0, tuning.lastIndex)
+                        val labelWidthPx = labelWidthDp.toPx()
+                        val fret = if (tap.x < labelWidthPx) null else ((tap.x - labelWidthPx) / cellWidthDp.toPx()).toInt().coerceIn(0, 12)
                         val updated = selectedFrets.toMutableList()
                         updated[string] = if (fret == null || updated[string] == fret) null else fret
                         onFretsChanged(updated)
                     }
                 }) {
-                    val labelWidth = chartLabelWidth.toPx()
-                    val cellWidth = fretCellWidth.toPx()
-                    val rowGap = size.height / (tuning.size + 1)
+                    val labelWidth = labelWidthDp.toPx()
+                    val cellWidth = cellWidthDp.toPx()
+                    val rowGap = rowHeightDp.toPx()
                     val gridRight = labelWidth + cellWidth * 13
                     for (fret in 0..12) {
                         val x = labelWidth + (fret + 0.5f) * cellWidth
                         drawText(textMeasurer, fret.toString(), Offset(x - 4.dp.toPx(), 3.dp.toPx()), style = TextStyle(color = muted, fontSize = 10.sp))
                     }
                     for (string in tuning.indices) {
-                        val y = rowGap * (string + 1)
-                        drawLine(line, Offset(labelWidth, y), Offset(gridRight, y), 1.4f)
+                        val y = if (tablatureStringGap != null) stringTopDp.toPx() + rowGap * string else rowGap * (string + 1)
+                        drawLine(stringLine, Offset(labelWidth, y), Offset(gridRight, y), 1.7f)
                         drawText(textMeasurer, stringNames.getOrElse(string) { "S${string + 1}" }, Offset(34.dp.toPx(), y - 8.dp.toPx()), style = TextStyle(color = ink, fontSize = 12.sp, fontWeight = FontWeight.Bold))
                         val activeFret = selectedFrets[string]
                         val stringMarker = activeFret?.let { fret -> noteName(tuning[string] + fret, naming) } ?: "×"
@@ -1897,8 +2889,9 @@ private fun ChordBuilderCard(
                         }
                     }
                 }
+                }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(if (compactPortrait) 4.dp else 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(chord?.name(naming) ?: if (pitchClasses.isEmpty()) "Choose notes above" else "No common chord match yet", color = if (chord != null) green else ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 if (pitchClasses.isNotEmpty()) Text(pitchClasses.sorted().joinToString(" · ") { noteName(it, naming) }, color = muted, fontSize = 12.sp)
@@ -1985,7 +2978,14 @@ private fun VoicingCard(voicing: ChordVoicing, onClick: (() -> Unit)? = null, na
 }
 
 @Composable
-private fun ScalePage(tuning: List<Int>, database: ChordDatabase, databaseLoaded: Boolean, naming: ChordNamingSystem) {
+private fun ScalePage(
+    tuning: List<Int>,
+    database: ChordDatabase,
+    databaseLoaded: Boolean,
+    naming: ChordNamingSystem,
+    tablatureStringGap: Dp? = null,
+    compactLayout: Boolean = false,
+) {
     val textMeasurer = rememberTextMeasurer()
     var key by remember { mutableIntStateOf(0) }
     var scaleIndex by remember { mutableIntStateOf(0) }
@@ -2015,103 +3015,157 @@ private fun ScalePage(tuning: List<Int>, database: ChordDatabase, databaseLoaded
         }
         lowest
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                var keyExpanded by remember { mutableStateOf(false) }
-                var scaleExpanded by remember { mutableStateOf(false) }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("SCALE EXPLORER", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1)
-                    Text("Find the shape across your fretboard", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Spacer(Modifier.weight(1f))
-                    Box {
-                        OutlinedButton(onClick = { keyExpanded = true }) { Text("${noteName(key, naming)}  ▾") }
-                        DropdownMenu(keyExpanded, { keyExpanded = false }) { noteNames.indices.forEach { i -> DropdownMenuItem(text = { Text(noteName(i, naming)) }, onClick = { key = i; keyExpanded = false }) } }
-                    }
-                    Box {
-                        OutlinedButton(onClick = { scaleExpanded = true }) { Text("${scale.name}  ▾") }
-                        DropdownMenu(scaleExpanded, { scaleExpanded = false }) { scales.forEachIndexed { i, sc -> DropdownMenuItem(text = { Text(sc.name) }, onClick = { scaleIndex = i; scaleExpanded = false }) } }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                val noteSet = scale.steps.map { (it + key) % 12 }.toSet()
-                Canvas(Modifier.fillMaxWidth().height((tuning.size * 54 + 26).dp)) {
-                    val gapY = size.height / (tuning.size + 1)
-                    val gapX = size.width / 14f
-                    val nodeRadius = minOf(18.dp.toPx(), gapX * 0.4f, gapY * 0.4f)
-                    val noteTextStyle = TextStyle(color = paper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    for (s in tuning.indices) {
-                        val y = gapY * (s + 1)
-                        drawLine(line, Offset(0f, y), Offset(size.width, y), 1.4f)
-                        for (fret in 0..12) {
-                            val pitch = tuning[s] + fret
-                            val pitchClass = ((pitch % 12) + 12) % 12
-                            if (pitchClass in noteSet) {
-                                val x = gapX * (fret + 1)
-                                val mainOctave = mainOctaveRoot?.let { pitch >= it.first && pitch < it.first + 12 } == true
-                                val noteColor = if (mainOctave) highlight else if (fret == 0) surfaceRaised else green
-                                drawCircle(noteColor, nodeRadius, Offset(x, y))
-                                val noteText = noteName(pitchClass, naming)
-                                val noteLayout = textMeasurer.measure(
-                                    text = noteText,
-                                    style = noteTextStyle.copy(color = if (fret == 0 && !mainOctave) ink else paper),
-                                )
-                                drawText(
-                                    noteLayout,
-                                    topLeft = Offset(x - noteLayout.size.width / 2f, y - noteLayout.size.height / 2f),
-                                )
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val stackedScaleSummary = compactLayout || maxWidth < 900.dp
+        val scaleStringGap = if (compactLayout || tablatureStringGap == null) {
+            tablatureStringGap
+        } else {
+            val availableGap = ((maxHeight - 650.dp).coerceAtLeast(0.dp) / (tuning.size - 1).toFloat()).coerceIn(32.dp, 56.dp)
+            maxOf(tablatureStringGap, availableGap)
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    var keyExpanded by remember { mutableStateOf(false) }
+                    var scaleExpanded by remember { mutableStateOf(false) }
+                    if (compactLayout) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("SCALE EXPLORER", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1)
+                                Text("Find the shape", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) {
+                                    OutlinedButton(onClick = { keyExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text("Key: ${noteName(key, naming)}  ▾", maxLines = 1) }
+                                    DropdownMenu(keyExpanded, { keyExpanded = false }) { noteNames.indices.forEach { i -> DropdownMenuItem(text = { Text(noteName(i, naming)) }, onClick = { key = i; keyExpanded = false }) } }
+                                }
+                                Box(Modifier.weight(1f)) {
+                                    OutlinedButton(
+                                        onClick = { scaleExpanded = true },
+                                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Scale: ${scale.name}; choose scale" }
+                                    ) {
+                                        Text(scale.name, maxLines = 2, fontSize = 12.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
+                                    }
+                                    DropdownMenu(scaleExpanded, { scaleExpanded = false }) { scales.forEachIndexed { i, sc -> DropdownMenuItem(text = { Text(sc.name) }, onClick = { scaleIndex = i; scaleExpanded = false }) } }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("SCALE EXPLORER", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1)
+                            Text("Find the shape across your fretboard", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Spacer(Modifier.weight(1f))
+                            Box {
+                                OutlinedButton(onClick = { keyExpanded = true }) { Text("${noteName(key, naming)}  ▾") }
+                                DropdownMenu(keyExpanded, { keyExpanded = false }) { noteNames.indices.forEach { i -> DropdownMenuItem(text = { Text(noteName(i, naming)) }, onClick = { key = i; keyExpanded = false }) } }
+                            }
+                            Box {
+                                OutlinedButton(onClick = { scaleExpanded = true }) { Text("${scale.name}  ▾") }
+                                DropdownMenu(scaleExpanded, { scaleExpanded = false }) { scales.forEachIndexed { i, sc -> DropdownMenuItem(text = { Text(sc.name) }, onClick = { scaleIndex = i; scaleExpanded = false }) } }
                             }
                         }
                     }
-                    for (fret in 0..12) {
-                        val x = gapX * (fret + 1)
-                        drawText(textMeasurer, fret.toString(), Offset(x - 4.dp.toPx(), size.height - 18.dp.toPx()), style = TextStyle(color = muted, fontSize = 10.sp, fontWeight = FontWeight.Medium))
+                    Spacer(Modifier.height(8.dp))
+                    val noteSet = scale.steps.map { (it + key) % 12 }.toSet()
+                    val scaleBoardHeight = if (scaleStringGap == null) (tuning.size * 54 + 26).dp else 50.dp + scaleStringGap * (tuning.size - 1).toFloat()
+                    Canvas(Modifier.fillMaxWidth().height(scaleBoardHeight)) {
+                        val gapY = scaleStringGap?.toPx() ?: size.height / (tuning.size + 1)
+                        val firstStringY = if (scaleStringGap != null) 24.dp.toPx() else gapY
+                        val gapX = size.width / 14f
+                        val nodeRadius = minOf(18.dp.toPx(), gapX * 0.4f, gapY * 0.4f)
+                        val noteTextStyle = TextStyle(color = paper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        for (s in tuning.indices) {
+                            val y = if (tablatureStringGap != null) firstStringY + gapY * s else gapY * (s + 1)
+                            drawLine(stringLine, Offset(0f, y), Offset(size.width, y), 1.7f)
+                            for (fret in 0..12) {
+                                val pitch = tuning[s] + fret
+                                val pitchClass = ((pitch % 12) + 12) % 12
+                                if (pitchClass in noteSet) {
+                                    val x = gapX * (fret + 1)
+                                    val mainOctave = mainOctaveRoot?.let { pitch >= it.first && pitch < it.first + 12 } == true
+                                    val noteColor = if (mainOctave) highlight else if (fret == 0) surfaceRaised else green
+                                    drawCircle(noteColor, nodeRadius, Offset(x, y))
+                                    val noteText = noteName(pitchClass, naming)
+                                    val noteLayout = textMeasurer.measure(
+                                        text = noteText,
+                                        style = noteTextStyle.copy(color = if (fret == 0 && !mainOctave) ink else paper),
+                                    )
+                                    drawText(
+                                        noteLayout,
+                                        topLeft = Offset(x - noteLayout.size.width / 2f, y - noteLayout.size.height / 2f),
+                                    )
+                                }
+                            }
+                        }
+                        for (fret in 0..12) {
+                            val x = gapX * (fret + 1)
+                            drawText(textMeasurer, fret.toString(), Offset(x - 4.dp.toPx(), size.height - 18.dp.toPx()), style = TextStyle(color = muted, fontSize = 10.sp, fontWeight = FontWeight.Medium))
+                        }
                     }
-                }
-                Text("Frets 0–12  ·  tuning follows the loaded tab", fontSize = 12.sp, color = muted)
-                Spacer(Modifier.height(5.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Box(Modifier.size(10.dp).background(highlight, RoundedCornerShape(50)))
-                    val rootDescription = mainOctaveRoot?.let { root ->
-                        val stringName = listOf("e", "B", "G", "D", "A", "E").getOrElse(root.second) { "S${root.second + 1}" }
-                        "$stringName string, fret ${root.third}"
-                    } ?: "root position not found"
-                    Text("Highlighted octave: ${noteName(key, naming)} through ${noteName((key + 11) % 12, naming)} · starts at $rootDescription", Modifier.weight(1f), fontSize = 12.sp, color = ink)
+                    Text("Frets 0–12  ·  tuning follows the loaded tab", fontSize = 12.sp, color = muted)
+                    Spacer(Modifier.height(5.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Box(Modifier.size(10.dp).background(highlight, RoundedCornerShape(50)))
+                        val rootDescription = mainOctaveRoot?.let { root ->
+                            val stringName = listOf("e", "B", "G", "D", "A", "E").getOrElse(root.second) { "S${root.second + 1}" }
+                            "$stringName string, fret ${root.third}"
+                        } ?: "root position not found"
+                        Text("Highlighted octave: ${noteName(key, naming)} through ${noteName((key + 11) % 12, naming)} · starts at $rootDescription", Modifier.weight(1f), fontSize = 12.sp, color = ink)
+                    }
                 }
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).background(surfaceRaised, RoundedCornerShape(12.dp)).padding(12.dp)) {
-                        Text("SCALE NOTES", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                        Text("${noteName(key, naming)} ${scale.name}: " + scale.steps.joinToString(" · ") { noteName((key + it) % 12, naming) }, fontSize = 13.sp, color = ink)
+            Spacer(Modifier.height(12.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    val scaleNotesContent: @Composable () -> Unit = {
+                        Column(Modifier.fillMaxWidth().background(surfaceRaised, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                            Text("SCALE NOTES", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                            Text("${noteName(key, naming)} ${scale.name}: " + scale.steps.joinToString(" · ") { noteName((key + it) % 12, naming) }, fontSize = 13.sp, color = ink)
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(2.5f)) {
-                        Text("CHORDS IN THIS SCALE", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                        Text("Select a chord to see playable shapes", fontSize = 14.sp, color = ink, fontWeight = FontWeight.SemiBold)
-                        if (scaleChords.isEmpty()) {
-                            Text("No common triads found for this scale.", fontSize = 13.sp, color = muted)
-                        } else {
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                scaleChords.forEach { chord ->
-                                    FilterChip(selected = selectedScaleChord == chord, onClick = { selectedScaleChord = chord }, label = { Text(chord.name(naming)) })
+                    val scaleChordContent: @Composable () -> Unit = {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("CHORDS IN THIS SCALE", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                            Text("Select a chord to see playable shapes", fontSize = 14.sp, color = ink, fontWeight = FontWeight.SemiBold)
+                            if (scaleChords.isEmpty()) {
+                                Text("No common triads found for this scale.", fontSize = 13.sp, color = muted)
+                            } else if (stackedScaleSummary) {
+                                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    scaleChords.forEach { chord ->
+                                        FilterChip(selected = selectedScaleChord == chord, onClick = { selectedScaleChord = chord }, label = { Text(chord.name(naming)) })
+                                    }
+                                }
+                            } else {
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    scaleChords.forEach { chord ->
+                                        FilterChip(selected = selectedScaleChord == chord, onClick = { selectedScaleChord = chord }, label = { Text(chord.name(naming)) })
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                selectedScaleChord?.let { chord ->
-                    Spacer(Modifier.height(10.dp))
-                    Text("${chord.name(naming)} · ${chord.pitchClasses.sorted().joinToString(" · ") { noteName(it, naming) }}", fontSize = 14.sp, color = ink)
-                    if (!databaseLoaded) Text("Loading chord shapes…", fontSize = 12.sp, color = muted)
-                    else if (scaleChordVoicings.isEmpty()) Text("No built-in fingering for this chord.", fontSize = 12.sp, color = muted)
-                    else {
-                        listOf(VoicingKind.OPEN to "OPEN", VoicingKind.BARRE to "BARRE", VoicingKind.OTHER to "FRETTED").forEach { (kind, title) ->
-                            val group = scaleChordVoicings.filter { it.kind == kind }
-                            if (group.isNotEmpty()) VoicingStrip(title, group.take(4), naming = naming)
+                    if (stackedScaleSummary) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            scaleNotesContent()
+                            scaleChordContent()
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { scaleNotesContent() }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(2.5f)) { scaleChordContent() }
+                        }
+                    }
+                    selectedScaleChord?.let { chord ->
+                        Spacer(Modifier.height(10.dp))
+                        Text("${chord.name(naming)} · ${chord.pitchClasses.sorted().joinToString(" · ") { noteName(it, naming) }}", fontSize = 14.sp, color = ink)
+                        if (!databaseLoaded) Text("Loading chord shapes…", fontSize = 12.sp, color = muted)
+                        else if (scaleChordVoicings.isEmpty()) Text("No built-in fingering for this chord.", fontSize = 12.sp, color = muted)
+                        else {
+                            listOf(VoicingKind.OPEN to "OPEN", VoicingKind.BARRE to "BARRE", VoicingKind.OTHER to "FRETTED").forEach { (kind, title) ->
+                                val group = scaleChordVoicings.filter { it.kind == kind }
+                                if (group.isNotEmpty()) VoicingStrip(title, group.take(4), naming = naming)
+                            }
                         }
                     }
                 }
