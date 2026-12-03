@@ -33,12 +33,14 @@ class TabSelectionControlsTest {
         )
         setContent { MaterialTheme { TablatureApp(initialDocument = document, persistLastTabDocument = false) } }
 
+        onAllNodesWithText("Record from guitar").assertCountEquals(0)
         if (onAllNodesWithText("Selection").fetchSemanticsNodes().isNotEmpty()) {
             onNodeWithContentDescription("Edit mode").performClick()
         }
         onAllNodesWithText("Selection").assertCountEquals(0)
         onAllNodesWithText("Transpose").assertCountEquals(0)
         onNodeWithContentDescription("Edit mode").performClick()
+        onNodeWithText("Record from guitar").assertIsDisplayed()
         onNodeWithText("Select notes").assertIsDisplayed()
         onNodeWithText("Selection").assertIsDisplayed()
         onNodeWithText("Transpose").assertIsDisplayed()
@@ -84,5 +86,6 @@ class TabSelectionControlsTest {
         onAllNodesWithText("Selection").assertCountEquals(0)
         onAllNodesWithText("Transpose").assertCountEquals(0)
         onAllNodesWithText("Select notes").assertCountEquals(0)
+        onAllNodesWithText("Record from guitar").assertCountEquals(0)
     }
 }

@@ -290,13 +290,15 @@ fun TablatureApp(
                         }
                     }
                     Spacer(Modifier.height(4.dp))
-                    GuitarInputPanel(GuitarInputMode.TAB_RECORD, document.tuning, tabNaming, compactLandscape = phoneLandscape || tabletLandscape) { pitches, _ ->
-                        val event = tabEventForPitches(document.tuning, pitches) ?: return@GuitarInputPanel
-                        val eventIndex = document.events.size
-                        updateDocument(document.copy(events = document.events + event))
-                        selectedEvent = eventIndex
-                        selectedString = event.frets.indexOfFirst { it != null }
-                        playheadEventIndex = eventIndex
+                    if (editMode) {
+                        GuitarInputPanel(GuitarInputMode.TAB_RECORD, document.tuning, tabNaming, compactLandscape = phoneLandscape || tabletLandscape) { pitches, _ ->
+                            val event = tabEventForPitches(document.tuning, pitches) ?: return@GuitarInputPanel
+                            val eventIndex = document.events.size
+                            updateDocument(document.copy(events = document.events + event))
+                            selectedEvent = eventIndex
+                            selectedString = event.frets.indexOfFirst { it != null }
+                            playheadEventIndex = eventIndex
+                        }
                     }
                 }
             }
@@ -347,7 +349,7 @@ fun TablatureApp(
                                 .clickable { page = index },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(label, fontSize = 8.sp, maxLines = 1, color = if (page == index) green else muted, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                            Text(label, fontSize = 12.sp, maxLines = 1, color = if (page == index) green else muted, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -899,6 +901,8 @@ private fun EditorPage(
     val textMeasurer = rememberTextMeasurer()
     val tabStringGap = 18.dp
     val tabSystemMinHeight = 142.dp
+    val adaptiveScoreSystems = tabletLayout || !IsAndroidPlatform || (phoneLayout && !phoneLandscape)
+    val maxVisibleScoreSystems = 8
     var dragTargetString by remember { mutableIntStateOf(-1) }
     var dragTargetFret by remember { mutableIntStateOf(-1) }
     var groupDragActive by remember { mutableStateOf(false) }
@@ -1509,8 +1513,8 @@ private fun EditorPage(
                     if (document.events.isEmpty()) {
                         val emptyStringGap = tabStringGap
                         val emptySystemHeight = maxOf(tabSystemMinHeight, 52.dp + emptyStringGap * (document.tuning.size - 1))
-                        val emptySystems = if (tabletLandscape) {
-                            (staffViewportHeightPx / with(LocalDensity.current) { emptySystemHeight.roundToPx() }).coerceIn(1, 4)
+                        val emptySystems = if (adaptiveScoreSystems) {
+                            (staffViewportHeightPx / with(LocalDensity.current) { emptySystemHeight.roundToPx() }).coerceIn(1, maxVisibleScoreSystems)
                         } else 1
                         Canvas(
                                 Modifier.fillMaxWidth().height(emptySystemHeight * emptySystems)
@@ -1592,8 +1596,8 @@ private fun EditorPage(
                             val columnsPerSystem = ((constraints.maxWidth.toFloat() - leftPx - with(density) { 8.dp.toPx() }) / colGapPx).toInt().coerceAtLeast(1)
                             val scoreSystems = ((document.events.size + columnsPerSystem - 1) / columnsPerSystem).coerceAtLeast(1)
                             val systemHeight = maxOf(tabSystemMinHeight, 52.dp + tabStringGap * (document.tuning.size - 1))
-                            val visibleSystems = if (tabletLandscape) {
-                                (staffViewportHeightPx / with(density) { systemHeight.roundToPx() }).coerceIn(1, 4)
+                            val visibleSystems = if (adaptiveScoreSystems) {
+                                (staffViewportHeightPx / with(density) { systemHeight.roundToPx() }).coerceIn(1, maxVisibleScoreSystems)
                             } else 1
                             val systems = maxOf(scoreSystems + if (editMode) 1 else 0, visibleSystems)
                             val stringGap = tabStringGap
@@ -2367,7 +2371,7 @@ private fun EditorPage(
                 }
             },
             text = {
-                Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NamingSelector("Tab names", namingOverride, inherited = naming, onSelect = onNamingOverride)
                     Text("File", color = green, fontWeight = FontWeight.SemiBold)
                     fileActions()
