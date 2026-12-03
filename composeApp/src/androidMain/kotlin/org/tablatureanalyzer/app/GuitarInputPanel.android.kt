@@ -53,23 +53,39 @@ actual fun GuitarInputPanel(
 ) {
     var panelExpanded by remember(mode, compactPortrait) {
         mutableStateOf(
-            if (compactPortrait && mode == GuitarInputMode.TAB_RECORD) true
-            else PlatformPreferences.get("guitarInputPanelExpanded_${mode.name}")?.toBooleanStrictOrNull() ?: true
+            PlatformPreferences.get("guitarInputPanelExpanded_${mode.name}")?.toBooleanStrictOrNull()
+                ?: when {
+                    mode == GuitarInputMode.CHORD_GUESS -> false
+                    compactPortrait && mode == GuitarInputMode.TAB_RECORD -> true
+                    else -> true
+                }
         )
     }
     val inlineCollapseControl = compactPortrait || compactLandscape
     val tabSheetRecording = compactPortrait && mode == GuitarInputMode.TAB_RECORD
     if (!tabSheetRecording && (!inlineCollapseControl || !panelExpanded)) {
-        IconButton(
-            onClick = {
-                panelExpanded = !panelExpanded
-                PlatformPreferences.put("guitarInputPanelExpanded_${mode.name}", panelExpanded.toString())
-            },
-                modifier = Modifier.size(if (inlineCollapseControl) 24.dp else 32.dp).semantics {
-                contentDescription = if (panelExpanded) "Collapse guitar input" else "Expand guitar input"
+        if (!panelExpanded && mode == GuitarInputMode.CHORD_GUESS) {
+            TextButton(
+                onClick = {
+                    panelExpanded = true
+                    PlatformPreferences.put("guitarInputPanelExpanded_${mode.name}", "true")
+                },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Expand chord listening controls" }
+            ) {
+                Text("Chord listening · Show controls  ⌄", fontSize = 12.sp)
             }
-        ) {
-            Text(if (panelExpanded) "⌃" else "⌄", fontSize = 18.sp)
+        } else {
+            IconButton(
+                onClick = {
+                    panelExpanded = !panelExpanded
+                    PlatformPreferences.put("guitarInputPanelExpanded_${mode.name}", panelExpanded.toString())
+                },
+                modifier = Modifier.size(if (inlineCollapseControl) 24.dp else 32.dp).semantics {
+                    contentDescription = if (panelExpanded) "Collapse guitar input" else "Expand guitar input"
+                }
+            ) {
+                Text(if (panelExpanded) "⌃" else "⌄", fontSize = 18.sp)
+            }
         }
     }
     if (panelExpanded) {

@@ -904,7 +904,8 @@ private fun EditorPage(
     val textMeasurer = rememberTextMeasurer()
     val tabStringGap = 18.dp
     val tabStringTop = if (tabletLandscape) 18.dp else 8.dp
-    val tabSystemVerticalPadding = if (tabletLandscape) 36.dp else 16.dp
+    // A fixed system height leaves the same 36 dp gutter after low E in every orientation.
+    val tabSystemVerticalPadding = 36.dp
     val tabSystemMinHeight = tabSystemVerticalPadding + tabStringGap * 5
     val maxVisibleScoreSystems = 8
     var dragTargetString by remember { mutableIntStateOf(-1) }
@@ -2752,14 +2753,10 @@ private fun ChordPage(
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = chordQuery, onValueChange = { chordQuery = it }, placeholder = { Text("Name a chord") }, singleLine = true, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
-                        if (searchedChord == null) {
-                            Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
-                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Chord shapes", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold)
-                                    Text("Enter a chord name or select notes to see playable shapes.", fontSize = 13.sp, color = muted)
-                                }
-                            }
-                        } else ChordLookupPanel(searchedChord, voicings, databaseLoaded, changeBuilderFrets, naming)
+                        ChordLookupPanel(
+                            searchedChord, voicings, databaseLoaded, changeBuilderFrets, naming,
+                            onChooseChord = { chordQuery = it.name(naming) }
+                        )
                     }
                 }
             }
@@ -2774,7 +2771,10 @@ private fun ChordPage(
                     possibilities = detectedPossibilities,
                     onChoosePossibility = { chordQuery = it.name(naming) },
                     onClear = { changeBuilderFrets(List(tuning.size) { null }) })
-                ChordLookupPanel(searchedChord, voicings, databaseLoaded, changeBuilderFrets, naming)
+                ChordLookupPanel(
+                    searchedChord, voicings, databaseLoaded, changeBuilderFrets, naming,
+                    onChooseChord = { chordQuery = it.name(naming) }
+                )
             }
         }
     }
@@ -2786,9 +2786,28 @@ private fun ChordLookupPanel(
     voicings: List<ChordVoicing>,
     databaseLoaded: Boolean,
     onLoadShape: (List<Int?>) -> Unit,
-    naming: ChordNamingSystem
+    naming: ChordNamingSystem,
+    onChooseChord: (ChordSymbol) -> Unit = {},
+    showStarterChords: Boolean = true
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (chord == null && showStarterChords) {
+            Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Chord shapes", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold)
+                    Text("Type a chord above or start with a common shape.", fontSize = 13.sp, color = muted)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf("C", "G", "D", "A", "E", "Am", "Em", "Dm", "Cm").mapNotNull { parseChordSymbol(it, naming) }.forEach { suggestion ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { onChooseChord(suggestion) },
+                                label = { Text(suggestion.name(naming)) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
         chord?.let {
             Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -2882,7 +2901,13 @@ private fun ChordBuilderCard(
                 val responsivePhoneChart = maxWidth < 600.dp
                 val labelWidthDp = if (responsivePhoneChart) 42.dp else chartLabelWidth
                 val cellWidthDp = if (responsivePhoneChart) ((maxWidth - labelWidthDp) / 13).coerceAtLeast(22.dp) else fretCellWidth
-                val rowHeightDp = tablatureStringGap ?: when { compactLandscape -> 20.dp; responsivePhoneChart -> 42.dp; else -> 48.dp }
+                val rowHeightDp = when {
+                    compactLandscape -> tablatureStringGap ?: 20.dp
+                    compactPortrait -> 42.dp
+                    tablatureStringGap != null -> maxOf(tablatureStringGap, 48.dp)
+                    responsivePhoneChart -> 42.dp
+                    else -> 48.dp
+                }
                 val stringTopDp = if (tablatureStringGap != null) 24.dp else 0.dp
                 val chartHeight = if (tablatureStringGap != null) stringTopDp + rowHeightDp * (tuning.size - 1).toFloat() + 20.dp else rowHeightDp * tuning.size.toFloat() + 38.dp
                 Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
@@ -3057,148 +3082,157 @@ private fun ScalePage(
         }
         lowest
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                var keyExpanded by remember { mutableStateOf(false) }
-                var scaleExpanded by remember { mutableStateOf(false) }
-                if (compactLayout) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("SCALE EXPLORER", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1)
-                            Text("Find the shape", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val stackedScaleSummary = compactLayout || maxWidth < 900.dp
+        val scaleStringGap = if (compactLayout || tablatureStringGap == null) {
+            tablatureStringGap
+        } else {
+            val availableGap = ((maxHeight - 650.dp).coerceAtLeast(0.dp) / (tuning.size - 1).toFloat()).coerceIn(32.dp, 56.dp)
+            maxOf(tablatureStringGap, availableGap)
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    var keyExpanded by remember { mutableStateOf(false) }
+                    var scaleExpanded by remember { mutableStateOf(false) }
+                    if (compactLayout) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("SCALE EXPLORER", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1)
+                                Text("Find the shape", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) {
+                                    OutlinedButton(onClick = { keyExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text("Key: ${noteName(key, naming)}  ▾", maxLines = 1) }
+                                    DropdownMenu(keyExpanded, { keyExpanded = false }) { noteNames.indices.forEach { i -> DropdownMenuItem(text = { Text(noteName(i, naming)) }, onClick = { key = i; keyExpanded = false }) } }
+                                }
+                                Box(Modifier.weight(1f)) {
+                                    OutlinedButton(
+                                        onClick = { scaleExpanded = true },
+                                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Scale: ${scale.name}; choose scale" }
+                                    ) {
+                                        Text(scale.name, maxLines = 2, fontSize = 12.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
+                                    }
+                                    DropdownMenu(scaleExpanded, { scaleExpanded = false }) { scales.forEachIndexed { i, sc -> DropdownMenuItem(text = { Text(sc.name) }, onClick = { scaleIndex = i; scaleExpanded = false }) } }
+                                }
+                            }
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1f)) {
-                                OutlinedButton(onClick = { keyExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text("Key: ${noteName(key, naming)}  ▾", maxLines = 1) }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("SCALE EXPLORER", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1)
+                            Text("Find the shape across your fretboard", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Spacer(Modifier.weight(1f))
+                            Box {
+                                OutlinedButton(onClick = { keyExpanded = true }) { Text("${noteName(key, naming)}  ▾") }
                                 DropdownMenu(keyExpanded, { keyExpanded = false }) { noteNames.indices.forEach { i -> DropdownMenuItem(text = { Text(noteName(i, naming)) }, onClick = { key = i; keyExpanded = false }) } }
                             }
-                            Box(Modifier.weight(1f)) {
-                                OutlinedButton(
-                                    onClick = { scaleExpanded = true },
-                                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Scale: ${scale.name}; choose scale" }
-                                ) {
-                                    Text(scale.name, maxLines = 2, fontSize = 12.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
-                                }
+                            Box {
+                                OutlinedButton(onClick = { scaleExpanded = true }) { Text("${scale.name}  ▾") }
                                 DropdownMenu(scaleExpanded, { scaleExpanded = false }) { scales.forEachIndexed { i, sc -> DropdownMenuItem(text = { Text(sc.name) }, onClick = { scaleIndex = i; scaleExpanded = false }) } }
                             }
                         }
                     }
-                } else {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("SCALE EXPLORER", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1)
-                        Text("Find the shape across your fretboard", fontSize = 18.sp, color = ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Spacer(Modifier.weight(1f))
-                        Box {
-                            OutlinedButton(onClick = { keyExpanded = true }) { Text("${noteName(key, naming)}  ▾") }
-                            DropdownMenu(keyExpanded, { keyExpanded = false }) { noteNames.indices.forEach { i -> DropdownMenuItem(text = { Text(noteName(i, naming)) }, onClick = { key = i; keyExpanded = false }) } }
-                        }
-                        Box {
-                            OutlinedButton(onClick = { scaleExpanded = true }) { Text("${scale.name}  ▾") }
-                            DropdownMenu(scaleExpanded, { scaleExpanded = false }) { scales.forEachIndexed { i, sc -> DropdownMenuItem(text = { Text(sc.name) }, onClick = { scaleIndex = i; scaleExpanded = false }) } }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                val noteSet = scale.steps.map { (it + key) % 12 }.toSet()
-                val scaleBoardHeight = if (tablatureStringGap == null) (tuning.size * 54 + 26).dp else 50.dp + tablatureStringGap * (tuning.size - 1).toFloat()
-                Canvas(Modifier.fillMaxWidth().height(scaleBoardHeight)) {
-                    val gapY = tablatureStringGap?.toPx() ?: size.height / (tuning.size + 1)
-                    val firstStringY = if (tablatureStringGap != null) 24.dp.toPx() else gapY
-                    val gapX = size.width / 14f
-                    val nodeRadius = minOf(18.dp.toPx(), gapX * 0.4f, gapY * 0.4f)
-                    val noteTextStyle = TextStyle(color = paper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    for (s in tuning.indices) {
-                        val y = if (tablatureStringGap != null) firstStringY + gapY * s else gapY * (s + 1)
-                        drawLine(stringLine, Offset(0f, y), Offset(size.width, y), 1.7f)
-                        for (fret in 0..12) {
-                            val pitch = tuning[s] + fret
-                            val pitchClass = ((pitch % 12) + 12) % 12
-                            if (pitchClass in noteSet) {
-                                val x = gapX * (fret + 1)
-                                val mainOctave = mainOctaveRoot?.let { pitch >= it.first && pitch < it.first + 12 } == true
-                                val noteColor = if (mainOctave) highlight else if (fret == 0) surfaceRaised else green
-                                drawCircle(noteColor, nodeRadius, Offset(x, y))
-                                val noteText = noteName(pitchClass, naming)
-                                val noteLayout = textMeasurer.measure(
-                                    text = noteText,
-                                    style = noteTextStyle.copy(color = if (fret == 0 && !mainOctave) ink else paper),
-                                )
-                                drawText(
-                                    noteLayout,
-                                    topLeft = Offset(x - noteLayout.size.width / 2f, y - noteLayout.size.height / 2f),
-                                )
+                    Spacer(Modifier.height(8.dp))
+                    val noteSet = scale.steps.map { (it + key) % 12 }.toSet()
+                    val scaleBoardHeight = if (scaleStringGap == null) (tuning.size * 54 + 26).dp else 50.dp + scaleStringGap * (tuning.size - 1).toFloat()
+                    Canvas(Modifier.fillMaxWidth().height(scaleBoardHeight)) {
+                        val gapY = scaleStringGap?.toPx() ?: size.height / (tuning.size + 1)
+                        val firstStringY = if (scaleStringGap != null) 24.dp.toPx() else gapY
+                        val gapX = size.width / 14f
+                        val nodeRadius = minOf(18.dp.toPx(), gapX * 0.4f, gapY * 0.4f)
+                        val noteTextStyle = TextStyle(color = paper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        for (s in tuning.indices) {
+                            val y = if (tablatureStringGap != null) firstStringY + gapY * s else gapY * (s + 1)
+                            drawLine(stringLine, Offset(0f, y), Offset(size.width, y), 1.7f)
+                            for (fret in 0..12) {
+                                val pitch = tuning[s] + fret
+                                val pitchClass = ((pitch % 12) + 12) % 12
+                                if (pitchClass in noteSet) {
+                                    val x = gapX * (fret + 1)
+                                    val mainOctave = mainOctaveRoot?.let { pitch >= it.first && pitch < it.first + 12 } == true
+                                    val noteColor = if (mainOctave) highlight else if (fret == 0) surfaceRaised else green
+                                    drawCircle(noteColor, nodeRadius, Offset(x, y))
+                                    val noteText = noteName(pitchClass, naming)
+                                    val noteLayout = textMeasurer.measure(
+                                        text = noteText,
+                                        style = noteTextStyle.copy(color = if (fret == 0 && !mainOctave) ink else paper),
+                                    )
+                                    drawText(
+                                        noteLayout,
+                                        topLeft = Offset(x - noteLayout.size.width / 2f, y - noteLayout.size.height / 2f),
+                                    )
+                                }
                             }
                         }
+                        for (fret in 0..12) {
+                            val x = gapX * (fret + 1)
+                            drawText(textMeasurer, fret.toString(), Offset(x - 4.dp.toPx(), size.height - 18.dp.toPx()), style = TextStyle(color = muted, fontSize = 10.sp, fontWeight = FontWeight.Medium))
+                        }
                     }
-                    for (fret in 0..12) {
-                        val x = gapX * (fret + 1)
-                        drawText(textMeasurer, fret.toString(), Offset(x - 4.dp.toPx(), size.height - 18.dp.toPx()), style = TextStyle(color = muted, fontSize = 10.sp, fontWeight = FontWeight.Medium))
+                    Text("Frets 0–12  ·  tuning follows the loaded tab", fontSize = 12.sp, color = muted)
+                    Spacer(Modifier.height(5.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Box(Modifier.size(10.dp).background(highlight, RoundedCornerShape(50)))
+                        val rootDescription = mainOctaveRoot?.let { root ->
+                            val stringName = listOf("e", "B", "G", "D", "A", "E").getOrElse(root.second) { "S${root.second + 1}" }
+                            "$stringName string, fret ${root.third}"
+                        } ?: "root position not found"
+                        Text("Highlighted octave: ${noteName(key, naming)} through ${noteName((key + 11) % 12, naming)} · starts at $rootDescription", Modifier.weight(1f), fontSize = 12.sp, color = ink)
                     }
-                }
-                Text("Frets 0–12  ·  tuning follows the loaded tab", fontSize = 12.sp, color = muted)
-                Spacer(Modifier.height(5.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Box(Modifier.size(10.dp).background(highlight, RoundedCornerShape(50)))
-                    val rootDescription = mainOctaveRoot?.let { root ->
-                        val stringName = listOf("e", "B", "G", "D", "A", "E").getOrElse(root.second) { "S${root.second + 1}" }
-                        "$stringName string, fret ${root.third}"
-                    } ?: "root position not found"
-                    Text("Highlighted octave: ${noteName(key, naming)} through ${noteName((key + 11) % 12, naming)} · starts at $rootDescription", Modifier.weight(1f), fontSize = 12.sp, color = ink)
                 }
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                val scaleNotesContent: @Composable () -> Unit = {
-                    Column(Modifier.fillMaxWidth().background(surfaceRaised, RoundedCornerShape(12.dp)).padding(12.dp)) {
-                        Text("SCALE NOTES", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                        Text("${noteName(key, naming)} ${scale.name}: " + scale.steps.joinToString(" · ") { noteName((key + it) % 12, naming) }, fontSize = 13.sp, color = ink)
+            Spacer(Modifier.height(12.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    val scaleNotesContent: @Composable () -> Unit = {
+                        Column(Modifier.fillMaxWidth().background(surfaceRaised, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                            Text("SCALE NOTES", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                            Text("${noteName(key, naming)} ${scale.name}: " + scale.steps.joinToString(" · ") { noteName((key + it) % 12, naming) }, fontSize = 13.sp, color = ink)
+                        }
                     }
-                }
-                val scaleChordContent: @Composable () -> Unit = {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("CHORDS IN THIS SCALE", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                        Text("Select a chord to see playable shapes", fontSize = 14.sp, color = ink, fontWeight = FontWeight.SemiBold)
-                        if (scaleChords.isEmpty()) {
-                            Text("No common triads found for this scale.", fontSize = 13.sp, color = muted)
-                        } else if (compactLayout) {
-                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                scaleChords.forEach { chord ->
-                                    FilterChip(selected = selectedScaleChord == chord, onClick = { selectedScaleChord = chord }, label = { Text(chord.name(naming)) })
+                    val scaleChordContent: @Composable () -> Unit = {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("CHORDS IN THIS SCALE", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                            Text("Select a chord to see playable shapes", fontSize = 14.sp, color = ink, fontWeight = FontWeight.SemiBold)
+                            if (scaleChords.isEmpty()) {
+                                Text("No common triads found for this scale.", fontSize = 13.sp, color = muted)
+                            } else if (stackedScaleSummary) {
+                                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    scaleChords.forEach { chord ->
+                                        FilterChip(selected = selectedScaleChord == chord, onClick = { selectedScaleChord = chord }, label = { Text(chord.name(naming)) })
+                                    }
                                 }
-                            }
-                        } else {
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                scaleChords.forEach { chord ->
-                                    FilterChip(selected = selectedScaleChord == chord, onClick = { selectedScaleChord = chord }, label = { Text(chord.name(naming)) })
+                            } else {
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    scaleChords.forEach { chord ->
+                                        FilterChip(selected = selectedScaleChord == chord, onClick = { selectedScaleChord = chord }, label = { Text(chord.name(naming)) })
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                if (compactLayout) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        scaleNotesContent()
-                        scaleChordContent()
+                    if (stackedScaleSummary) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            scaleNotesContent()
+                            scaleChordContent()
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { scaleNotesContent() }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(2.5f)) { scaleChordContent() }
+                        }
                     }
-                } else {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { scaleNotesContent() }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(2.5f)) { scaleChordContent() }
-                    }
-                }
-                selectedScaleChord?.let { chord ->
-                    Spacer(Modifier.height(10.dp))
-                    Text("${chord.name(naming)} · ${chord.pitchClasses.sorted().joinToString(" · ") { noteName(it, naming) }}", fontSize = 14.sp, color = ink)
-                    if (!databaseLoaded) Text("Loading chord shapes…", fontSize = 12.sp, color = muted)
-                    else if (scaleChordVoicings.isEmpty()) Text("No built-in fingering for this chord.", fontSize = 12.sp, color = muted)
-                    else {
-                        listOf(VoicingKind.OPEN to "OPEN", VoicingKind.BARRE to "BARRE", VoicingKind.OTHER to "FRETTED").forEach { (kind, title) ->
-                            val group = scaleChordVoicings.filter { it.kind == kind }
-                            if (group.isNotEmpty()) VoicingStrip(title, group.take(4), naming = naming)
+                    selectedScaleChord?.let { chord ->
+                        Spacer(Modifier.height(10.dp))
+                        Text("${chord.name(naming)} · ${chord.pitchClasses.sorted().joinToString(" · ") { noteName(it, naming) }}", fontSize = 14.sp, color = ink)
+                        if (!databaseLoaded) Text("Loading chord shapes…", fontSize = 12.sp, color = muted)
+                        else if (scaleChordVoicings.isEmpty()) Text("No built-in fingering for this chord.", fontSize = 12.sp, color = muted)
+                        else {
+                            listOf(VoicingKind.OPEN to "OPEN", VoicingKind.BARRE to "BARRE", VoicingKind.OTHER to "FRETTED").forEach { (kind, title) ->
+                                val group = scaleChordVoicings.filter { it.kind == kind }
+                                if (group.isNotEmpty()) VoicingStrip(title, group.take(4), naming = naming)
+                            }
                         }
                     }
                 }

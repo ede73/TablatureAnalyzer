@@ -3,6 +3,7 @@ package org.tablatureanalyzer.android
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -22,10 +23,48 @@ import org.junit.Test
 import org.tablatureanalyzer.app.TabDocument
 import org.tablatureanalyzer.app.TabEvent
 import org.tablatureanalyzer.app.TablatureApp
+import org.tablatureanalyzer.app.ChordNamingSystem
+import org.tablatureanalyzer.app.GuitarInputMode
+import org.tablatureanalyzer.app.GuitarInputPanel
 
 class TablatureGestureRegressionTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun compactPortraitChordListeningStartsCollapsedAndCanBeExpanded() {
+        compose.setContent {
+            MaterialTheme {
+                GuitarInputPanel(
+                    mode = GuitarInputMode.CHORD_GUESS,
+                    tuning = listOf(64, 59, 55, 50, 45, 40),
+                    naming = ChordNamingSystem.US,
+                    compactPortrait = true,
+                    onDetectedPitches = { _, _ -> }
+                )
+            }
+        }
+
+        val expandControls = compose.onNodeWithContentDescription("Expand chord listening controls")
+        expandControls.assertIsDisplayed().performClick()
+        compose.onNodeWithText("Allow microphone").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Collapse guitar input").assertIsDisplayed()
+    }
+
+    @Test
+    fun chordScreenOffersUsefulStarterShapesIncludingCMinor() {
+        compose.setContent {
+            MaterialTheme {
+                TablatureApp(initialDocument = emptyScore(), persistLastTabDocument = false, initialPage = 2)
+            }
+        }
+
+        compose.onNodeWithContentDescription("Expand chord listening controls").assertIsDisplayed()
+        compose.onNodeWithText("Chord shapes").assertIsDisplayed()
+        compose.onNodeWithText("Cm").performClick()
+        compose.onNodeWithText("Cm · C · E♭ · G").assertIsDisplayed()
+        compose.onNodeWithText("BARRE").assertIsDisplayed()
+    }
 
     @Test
     fun playbackPeekStaysAboveTheSystemNavigationBar() {
@@ -96,21 +135,22 @@ class TablatureGestureRegressionTest {
         if (controlsHandle.fetchSemanticsNodes().isNotEmpty()) controlsHandle[0].performClick()
         compose.onNodeWithContentDescription("Edit mode").performClick()
 
-        score.performTouchInput { click(Offset(100.dp.toPx(), 114.dp.toPx())) }
+        val bottomStringY = firstStringCenterY() + 18.dp * 5
+        score.performTouchInput { click(Offset(100.dp.toPx(), bottomStringY.toPx())) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 0 selected")
 
-        score.performTouchInput { drawEllipseAround(285.dp.toPx(), 114.dp.toPx()) }
+        score.performTouchInput { drawEllipseAround(285.dp.toPx(), bottomStringY.toPx()) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 0 selected")
 
         compose.onNodeWithText("Select notes").performClick()
 
-        score.performTouchInput { drawEllipseAround(100.dp.toPx(), 114.dp.toPx()) }
+        score.performTouchInput { drawEllipseAround(100.dp.toPx(), bottomStringY.toPx()) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 1 selected")
 
-        score.performTouchInput { click(Offset(285.dp.toPx(), 114.dp.toPx())) }
+        score.performTouchInput { click(Offset(285.dp.toPx(), bottomStringY.toPx())) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 0 selected")
 
-        score.performTouchInput { click(Offset(100.dp.toPx(), 114.dp.toPx())) }
+        score.performTouchInput { click(Offset(100.dp.toPx(), bottomStringY.toPx())) }
         score.assertContentDescriptionEquals("Tablature score: 1 note, 1 selected")
     }
 
