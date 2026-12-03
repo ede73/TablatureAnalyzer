@@ -1,6 +1,6 @@
 # Android Internal testing releases
 
-The Android release workflow is manual and restricted to Google Play's **Internal testing** track. It never publishes to Production. The workflow definition must be dispatched from `main`; its `source_ref` input independently chooses the app commit to build.
+The Android release workflow is manual and restricted to Google Play's **Internal testing** track. It has no Production, closed testing, or open testing path. The workflow definition must be dispatched from `main`; its `source_ref` input independently chooses the app commit to build.
 
 ## Operations
 
@@ -26,19 +26,21 @@ Create the `android-internal-testing` Actions environment and configure these **
 
 Add this **repository variable** as a JSON array of GitHub usernames allowed to dispatch releases, for example `["release-owner"]`. The workflow checks both the dispatching user and the actor who initiated the run. Do not put credentials in repository variables.
 
-Use a dedicated upload key and preserve a secure offline backup. Give the Play service account app-level access to view app information and release to testing tracks only. Do not grant Production, account administration, payments, or unrelated app access. Never commit or paste the keystore or JSON key into chat or source control.
+Use a dedicated upload key and preserve a secure offline backup. Give the Play service account app-level access to view app information and release to the **Internal testing** track only. Do not grant Production, closed testing, open testing, account administration, payments, or unrelated app access. Never commit or paste the keystore or JSON key into chat or source control.
 
 ## Play Console owner setup
 
-The existing developer account can be reused; an additional developer account is not needed. Create the **Tablature Analyzer** app record with package name `org.tablatureanalyzer`. The account owner must review and accept Play Console's policy and US export-law attestations and submit the final Create action. The current app-creation form has automatic protection enabled; review its effect on sideloaded debug builds before proceeding.
+The **Tablature Analyzer** app record with package name `org.tablatureanalyzer` now exists in the user's existing Play Console developer account. The app-creation form had automatic protection enabled, which adds an installer check and may affect sideloaded builds; review that setting in Play Console before uploading a bundle.
+
+The Internal testing track and tester email list are set up, and Play shows **Select testers** complete. Keep using this existing list; no duplicate list is needed. The remaining track checklist item is to create and roll out an Internal release.
 
 Then complete these account-owner actions:
 
 1. Create or select a Google Cloud project and enable the Google Play Android Developer API.
-2. Create a dedicated service account, download its JSON key, and grant it app-level access in Play Console for app information and testing-track releases.
+2. Create a dedicated service account, download its JSON key, and grant it app-level access in Play Console for app information and Internal testing releases only.
 3. Create and back up the upload keystore. Configure the five environment secrets above and the actor allowlist variable.
 4. If Play requires the first bundle through the Console UI, run `build_verify`, download its `tabanalyzer-android-release-<run-id>` artifact, and complete the initial Internal release in Play Console. That AAB's version code is then consumed; publish future updates with `build_and_publish_internal`, which builds a new bundle and asks Play for the next available version code. Use `publish_existing_internal` only for a previously built AAB that has not already been uploaded to Play.
 
-Do not dispatch a Play upload until the app record, API access, signing credentials, and GitHub environment are ready. No app has been uploaded or published by this setup task.
+Do not dispatch a Play upload until API access, signing credentials, and the GitHub environment are ready. The app record exists, but no app bundle has been uploaded or published by this setup task.
 
 References: [Play Console create and set up an app](https://support.google.com/googleplay/android-developer/answer/9859152), [Android Publisher API getting started](https://developers.google.com/android-publisher/getting_started), and [Gradle Play Publisher](https://github.com/Triple-T/gradle-play-publisher).
