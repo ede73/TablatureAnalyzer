@@ -23,6 +23,44 @@ import kotlin.test.Test
 class TabSelectionControlsTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
+    fun desktopScoreUsesAvailableHeightForAdditionalStaffSystems() = runDesktopComposeUiTest {
+        val document = TabDocument(
+            tuning = listOf(64, 59, 55, 50, 45, 40),
+            events = listOf(TabEvent(listOf(null, null, 5, null, null, null)))
+        )
+        setContent { MaterialTheme { TablatureApp(initialDocument = document, persistLastTabDocument = false) } }
+
+        val scoreBounds = onNodeWithTag("tablature-score").getUnclippedBoundsInRoot()
+        val scoreHeight = scoreBounds.bottom - scoreBounds.top
+        assertTrue(scoreHeight >= 300.dp, "sparse desktop score should fill the viewport with multiple systems")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun desktopRectangleSelectsNotesInsideTheDrawnArea() = runDesktopComposeUiTest {
+        val document = TabDocument(
+            tuning = listOf(64, 59, 55, 50, 45, 40),
+            events = listOf(
+                TabEvent(listOf(null, null, 5, null, null, null)),
+                TabEvent(listOf(null, null, null, 7, null, null))
+            )
+        )
+        setContent { MaterialTheme { TablatureApp(initialDocument = document, persistLastTabDocument = false) } }
+
+        onNodeWithContentDescription("Edit mode").performClick()
+        onNodeWithTag("tablature-score").performTouchInput {
+            down(Offset(80.dp.toPx(), 35.dp.toPx()))
+            moveTo(Offset(190.dp.toPx(), 100.dp.toPx()))
+            up()
+        }
+
+        onNodeWithTag("tablature-score")
+            .assertContentDescriptionEquals("Tablature score: 2 notes, 2 selected")
+        onNodeWithText("2 notes · frets 5–7").assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
     fun desktopEditModeExposesSelectionAndShowsSelectedFretSpan() = runDesktopComposeUiTest {
         val document = TabDocument(
             tuning = listOf(64, 59, 55, 50, 45, 40),
@@ -51,7 +89,7 @@ class TabSelectionControlsTest {
         onNodeWithText("Select notes").performClick()
         onNodeWithText("Select mode on").assertIsDisplayed()
         onNodeWithTag("tablature-score").performTouchInput {
-            click(Offset(100.dp.toPx(), 66.dp.toPx()))
+            click(Offset(100.dp.toPx(), 50.dp.toPx()))
         }
         onNodeWithTag("tablature-score")
             .assertContentDescriptionEquals("Tablature score: 2 notes, 1 selected")
