@@ -1,0 +1,111 @@
+name: Publish Android AAB to Internal testing
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful Build Android AAB workflow run ID for the exact artifact to publish
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: android-internal-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      contains(fromJSON(vars.TABANALYZER_ANDROID_RELEASE_ALLOWED_ACTORS || '[]'), github.actor) &&
+      contains(fromJSON(vars.TABANALYZER_ANDROID_RELEASE_ALLOWED_ACTORS || '[]'), github.triggering_actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: android-internal-testing
+    steps:
+      - name: Require the Play publisher credential
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.TABANALYZER_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]] || ! jq -e '
+            .type == "service_account" and
+            (.project_id | type == "string" and length > 0) and
+            (.client_email | type == "string" and length > 0) and
+            (.private_key | type == "string" and length > 0)
+          ' <<< "$PLAY_SERVICE_ACCOUNT_JSON" >/dev/null; then
+            echo "TABANALYZER_PLAY_SERVICE_ACCOUNT_JSON is missing or invalid in android-internal-testing" >&2
+            exit 1
+          fi
+
+      - name: Validate the selected successful build run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          EXPECTED_WORKFLOW_PATH: .github/workflows/build-android-aab.yml
+        run: |
+          set -euo pipefail
+          if [[ ! "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "build_run_id must be the numeric run ID shown by Build Android AAB" >&2
+            exit 1
+          fi
+
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID")"
+          path="$(jq -r '.path' <<< "$run")"
+          conclusion="$(jq -r '.conclusion' <<< "$run")"
+          event="$(jq -r '.event' <<< "$run")"
+          branch="$(jq -r '.head_branch' <<< "$run")"
+          if [[ "$path" != "$EXPECTED_WORKFLOW_PATH" || "$conclusion" != "success" || "$event" != "workflow_dispatch" || "$branch" != "main" ]]; then
+            echo "Selected run must be a successful manual Build Android AAB run dispatched from main" >&2
+            exit 1
+          fi
+
+      - name: Download the exact selected build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tabanalyzer-android-release-${{ inputs.build_run_id }}
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/tabanalyzer-release-artifact
+
+      - name: Verify artifact provenance, checksum, and signature
+        id: artifact
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/tabanalyzer-release-artifact
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          bundle="$ARTIFACT_DIR/androidApp-release.aab"
+          provenance="$ARTIFACT_DIR/provenance.json"
+          test -f "$bundle"
+          test -f "$provenance"
+          [[ "$(jq -r '.runId' "$provenance")" == "$BUILD_RUN_ID" ]]
+          [[ "$(jq -r '.packageName' "$provenance")" == "org.tablatureanalyzer" ]]
+          [[ "$(jq -r '.track' "$provenance")" == "internal" ]]
+          source_sha="$(jq -r '.sourceSha' "$provenance")"
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          expected="$(jq -r '.aabSha256' "$provenance")"
+          actual="$(sha256sum "$bundle" | cut -d ' ' -f 1)"
+          [[ "$expected" == "$actual" ]]
+          jarsigner -verify "$bundle" >/dev/null
+          certificate_fingerprint="$(keytool -printcert -jarfile "$bundle" | awk -F ': ' '/SHA256:/{print $2; exit}')"
+          expected_fingerprint="$(jq -r '.certificateSha256' "$provenance")"
+          if [[ -z "$certificate_fingerprint" || "$certificate_fingerprint" != "$expected_fingerprint" ]]; then
+            echo "The AAB signature does not match its build provenance" >&2
+            exit 1
+          fi
+          echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
+          echo "Verified source SHA: $source_sha"
+          echo "Verified AAB SHA-256: $actual"
+
+      - name: Upload the selected AAB to Internal testing
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.TABANALYZER_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: org.tablatureanalyzer
+          releaseFiles: ${{ steps.artifact.outputs.bundle }}
+          track: internal
+          status: completed

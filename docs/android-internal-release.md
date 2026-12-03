@@ -1,46 +1,34 @@
 # Android Internal testing releases
 
-The Android release workflow is manual and restricted to Google Play's **Internal testing** track. It has no Production, closed testing, or open testing path. The workflow definition must be dispatched from `main`; its `source_ref` input independently chooses the app commit to build.
+Android releases are manual, two-step operations. There is no push, merge, schedule, or automatic publish trigger. Both workflows are restricted to the Google Play **Internal testing** track.
 
-## Operations
+## Build, review, then publish
 
-Run **Actions → Android Internal release → Run workflow** from `main`. The selected `source_ref` must point to a commit already merged into `main`:
+1. In GitHub, open **Actions → Build Android AAB → Run workflow** from `main`. Choose `main` or another app source ref that has already been merged into `main`.
+2. Wait for the build to finish successfully. The run uploads `tabanalyzer-android-release-<run-id>`, containing the signed `androidApp-release.aab` and `provenance.json`. Review the run's source SHA and AAB SHA-256. The artifact is retained for 90 days.
+3. When ready to release that exact build, open **Actions → Publish Android AAB to Internal testing → Run workflow** from `main` and enter the successful build run ID.
+4. The publish workflow confirms the selected run came from the successful manual build workflow on `main`, checks the package and Internal track provenance, verifies the AAB checksum and signature, then uploads that artifact to Internal testing. It does not rebuild the app.
 
-- `build_verify`: build and verify a signed AAB from `source_ref`, then retain the AAB and provenance for 90 days. It does not contact Play.
-- `build_and_publish_internal`: use Gradle Play Publisher to choose an available version code and publish the newly built AAB to Internal.
-- `publish_existing_internal`: upload the exact AAB from a prior successful run, identified by its workflow run ID. The workflow verifies the artifact checksum and signature before upload. Use this when the first app bundle must be uploaded manually in Play Console.
-
-Each build assigns a monotonically increasing CI version code (`1,000,000 + workflow run number`) and a `1.0.<run number>` version name. For Play uploads, Gradle Play Publisher's `AUTO` strategy selects an available version code. Releases are serialized so two Play edits cannot race.
+Builds use version code `1,000,000 + GitHub build workflow run number` and version name `1.0.<run number>`. The first bundle may need to be uploaded manually in Play Console. That does not prevent later workflow builds; choose a build run ID only after deciding which exact artifact to publish.
 
 ## GitHub configuration
 
-Create the `android-internal-testing` Actions environment and configure these **environment secrets**:
+The release workflows use the `android-internal-testing` Actions environment and repository variable `TABANALYZER_ANDROID_RELEASE_ALLOWED_ACTORS`, a JSON array of GitHub usernames. Both the dispatching user and triggering actor must be in the allowlist. Configure these environment secrets:
 
-| Secret | Value |
-| --- | --- |
-| `TABANALYZER_UPLOAD_KEYSTORE_BASE64` | Base64-encoded Android upload keystore |
-| `TABANALYZER_UPLOAD_STORE_PASSWORD` | Keystore password |
-| `TABANALYZER_UPLOAD_KEY_ALIAS` | Upload key alias |
-| `TABANALYZER_UPLOAD_KEY_PASSWORD` | Upload key password |
-| `TABANALYZER_PLAY_SERVICE_ACCOUNT_JSON` | Google service-account JSON contents |
+| Secret | Used by | Value |
+| --- | --- | --- |
+| `TABANALYZER_UPLOAD_KEYSTORE_BASE64` | Build | Base64-encoded Android upload keystore |
+| `TABANALYZER_UPLOAD_STORE_PASSWORD` | Build | Keystore password |
+| `TABANALYZER_UPLOAD_KEY_ALIAS` | Build | Upload key alias |
+| `TABANALYZER_UPLOAD_KEY_PASSWORD` | Build | Upload key password |
+| `TABANALYZER_PLAY_SERVICE_ACCOUNT_JSON` | Publish | Google service-account JSON contents |
 
-Add this **repository variable** as a JSON array of GitHub usernames allowed to dispatch releases, for example `["release-owner"]`. The workflow checks both the dispatching user and the actor who initiated the run. Do not put credentials in repository variables.
+Keep the upload keystore and service-account JSON out of source control and logs. Preserve a secure offline keystore backup. Give the service account app-level access to view app information and release to **Internal testing** only. Do not grant Production, closed testing, open testing, account administration, payments, or unrelated app access.
 
-Use a dedicated upload key and preserve a secure offline backup. Give the Play service account app-level access to view app information and release to the **Internal testing** track only. Do not grant Production, closed testing, open testing, account administration, payments, or unrelated app access. Never commit or paste the keystore or JSON key into chat or source control.
+## Current setup state
 
-## Play Console owner setup
+The Play Console app record is `org.tablatureanalyzer`; the Internal testing track and tester list exist. A signed API 36 AAB with version code 2 has been built locally for the owner's initial manual upload. The CI upload-signing secrets and actor allowlist variable have been configured. The `TABANALYZER_PLAY_SERVICE_ACCOUNT_JSON` environment secret is not configured yet, and the existing Android Publisher service account's app-level permissions have not been verified. Therefore the build stage can be ready independently, but the publish stage is not operational until that secret contains a dedicated/verified publisher identity with Internal-only app access.
 
-The **Tablature Analyzer** app record with package name `org.tablatureanalyzer` now exists in the user's existing Play Console developer account. The app-creation form had automatic protection enabled, which adds an installer check and may affect sideloaded builds; review that setting in Play Console before uploading a bundle.
+The Play Console app creation flow had automatic protection enabled, which adds an installer check and may affect sideloaded builds; review that setting in Play Console if it matters to testing.
 
-The Internal testing track and tester email list are set up, and Play shows **Select testers** complete. Keep using this existing list; no duplicate list is needed. The remaining track checklist item is to create and roll out an Internal release.
-
-Then complete these account-owner actions:
-
-1. Create or select a Google Cloud project and enable the Google Play Android Developer API.
-2. Create a dedicated service account, download its JSON key, and grant it app-level access in Play Console for app information and Internal testing releases only.
-3. Create and back up the upload keystore. Configure the five environment secrets above and the actor allowlist variable.
-4. If Play requires the first bundle through the Console UI, run `build_verify`, download its `tabanalyzer-android-release-<run-id>` artifact, and complete the initial Internal release in Play Console. That AAB's version code is then consumed; publish future updates with `build_and_publish_internal`, which builds a new bundle and asks Play for the next available version code. Use `publish_existing_internal` only for a previously built AAB that has not already been uploaded to Play.
-
-Do not dispatch a Play upload until API access, signing credentials, and the GitHub environment are ready. The app record exists, but no app bundle has been uploaded or published by this setup task.
-
-References: [Play Console create and set up an app](https://support.google.com/googleplay/android-developer/answer/9859152), [Android Publisher API getting started](https://developers.google.com/android-publisher/getting_started), and [Gradle Play Publisher](https://github.com/Triple-T/gradle-play-publisher).
+References: [Android Publisher API getting started](https://developers.google.com/android-publisher/getting_started) and [Play Console user permissions](https://support.google.com/googleplay/android-developer/answer/9844686?hl=en).

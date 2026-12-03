@@ -1,10 +1,7 @@
-import com.github.triplet.gradle.androidpublisher.ResolutionStrategy
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.github.triplet.play") version "3.13.0"
 }
 
 val uploadKeystorePath = providers.environmentVariable("TABANALYZER_UPLOAD_KEYSTORE_PATH").orNull
@@ -44,18 +41,6 @@ android {
             signingConfig = signingConfigs.getByName("releaseUpload")
         }
     }
-}
-
-play {
-    track.set("internal")
-    defaultToAppBundles.set(true)
-    resolutionStrategy.set(
-        if (providers.gradleProperty("androidPlayAutoVersionCode").orNull == "true") {
-            ResolutionStrategy.AUTO
-        } else {
-            ResolutionStrategy.IGNORE
-        },
-    )
 }
 
 dependencies {

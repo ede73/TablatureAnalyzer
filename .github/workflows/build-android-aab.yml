@@ -1,0 +1,126 @@
+name: Build Android AAB
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: App source branch, tag, or commit (must already be merged into main)
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-aab-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      contains(fromJSON(vars.TABANALYZER_ANDROID_RELEASE_ALLOWED_ACTORS || '[]'), github.actor) &&
+      contains(fromJSON(vars.TABANALYZER_ANDROID_RELEASE_ALLOWED_ACTORS || '[]'), github.triggering_actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: android-internal-testing
+    steps:
+      - name: Check out the selected app source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+
+      - name: Require the selected source to be merged into main
+        run: |
+          set -euo pipefail
+          git fetch origin main --no-tags
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "source_ref must resolve to code already merged into main" >&2
+            exit 1
+          }
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and verify signed Android App Bundle
+        id: build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TABANALYZER_UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.TABANALYZER_UPLOAD_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.TABANALYZER_UPLOAD_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.TABANALYZER_UPLOAD_KEY_PASSWORD }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          for value in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!value}" ]]; then
+              echo "Missing required android-internal-testing upload signing secret: $value" >&2
+              exit 1
+            fi
+          done
+
+          key_path="$RUNNER_TEMP/tabanalyzer-upload-key.p12"
+          trap 'rm -f "$key_path"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key_path"
+          chmod 600 "$key_path"
+          export TABANALYZER_UPLOAD_KEYSTORE_PATH="$key_path"
+          export TABANALYZER_UPLOAD_STORE_PASSWORD="$STORE_PASSWORD"
+          export TABANALYZER_UPLOAD_KEY_ALIAS="$KEY_ALIAS"
+          export TABANALYZER_UPLOAD_KEY_PASSWORD="$KEY_PASSWORD"
+
+          version_code=$((1000000 + RUN_NUMBER))
+          ./gradlew :androidApp:bundleRelease \
+            -PandroidVersionCode="$version_code" \
+            -PandroidVersionName="1.0.$RUN_NUMBER" \
+            --no-daemon
+
+          bundle="androidApp/build/outputs/bundle/release/androidApp-release.aab"
+          test -f "$bundle"
+          jarsigner -verify "$bundle" >/dev/null
+          certificate_fingerprint="$(keytool -printcert -jarfile "$bundle" | awk -F ': ' '/SHA256:/{print $2; exit}')"
+          if [[ -z "$certificate_fingerprint" ]]; then
+            echo "The generated AAB is not signed with the configured upload key" >&2
+            exit 1
+          fi
+          bundle_sha256="$(sha256sum "$bundle" | cut -d ' ' -f 1)"
+          source_sha="$(git rev-parse HEAD)"
+          artifact_dir="$RUNNER_TEMP/tabanalyzer-artifact"
+          mkdir -p "$artifact_dir"
+          cp "$bundle" "$artifact_dir/androidApp-release.aab"
+          jq -n \
+            --arg sourceRef "$SOURCE_REF" \
+            --arg sourceSha "$source_sha" \
+            --arg workflowRef "$GITHUB_WORKFLOW_REF" \
+            --arg runId "$GITHUB_RUN_ID" \
+            --arg runNumber "$RUN_NUMBER" \
+            --arg certificateAlias "$KEY_ALIAS" \
+            --arg certificateSha256 "$certificate_fingerprint" \
+            --arg aabSha256 "$bundle_sha256" \
+            '{sourceRef:$sourceRef, sourceSha:$sourceSha, workflowRef:$workflowRef, runId:$runId, runNumber:$runNumber, packageName:"org.tablatureanalyzer", track:"internal", certificateAlias:$certificateAlias, certificateSha256:$certificateSha256, aabSha256:$aabSha256}' \
+            > "$artifact_dir/provenance.json"
+          echo "aab_sha256=$bundle_sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed AAB and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: tabanalyzer-android-release-${{ github.run_id }}
+          path: ${{ runner.temp }}/tabanalyzer-artifact/*
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Report build artifact
+        env:
+          AAB_SHA256: ${{ steps.build.outputs.aab_sha256 }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          echo "Signed AAB artifact: tabanalyzer-android-release-$RUN_ID"
+          echo "Signed AAB SHA-256: $AAB_SHA256"
