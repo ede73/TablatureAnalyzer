@@ -201,6 +201,46 @@ actual fun PlatformAuditionNote(midiPitch: Int, midiProgram: Int, isPercussion: 
 private enum class PlaybackState { STOPPED, PLAYING, PAUSED }
 private enum class PlaybackKind { FULL_TAB, PREVIEW, SELECTION_LOOP }
 
+internal data class ScheduledMidiSlot(val eventIndex: Int, val startTick: Long, val endTick: Long)
+
+internal fun scheduleMidiPart(part: TabPart): List<ScheduledMidiSlot> {
+    var tick = 0L
+    return playbackEventIndices(part.events).map { eventIndex ->
+        val event = part.events[eventIndex]
+        val duration = if (event.restDurationUnits != null) {
+            unitsToMidiTicks(event.restDurationUnits, part.divisions)
+        } else {
+            event.frets.indices.mapNotNull { string ->
+                if (event.frets[string] == null) return@mapNotNull null
+                val units = event.durationUnits.getOrNull(string)
+                    ?: event.lengthCodes.getOrNull(string)?.let(::legacyDurationUnits)
+                    ?: part.divisions.coerceAtLeast(1)
+                unitsToMidiTicks(units, part.divisions)
+            }.maxOrNull() ?: 480L
+        }
+        ScheduledMidiSlot(eventIndex, tick, tick + duration).also { tick += duration }
+    }
+}
+
+internal fun unitsToMidiTicks(units: Int, divisions: Int): Long =
+    (units.toDouble() * 480.0 / divisions.coerceAtLeast(1)).toLong().coerceAtLeast(1L)
+
+private fun legacyDurationUnits(code: Int): Int = when (code) {
+    1 -> 1920
+    2 -> 2880
+    3 -> 960
+    4 -> 1440
+    5 -> 480
+    6 -> 720
+    7 -> 240
+    8 -> 360
+    9 -> 120
+    10 -> 180
+    11 -> 60
+    12 -> 90
+    else -> 480
+}
+
 private fun selectedNoteContextRange(document: TabDocument, selectedEvent: Int): IntRange? {
     val noteEvents = document.events.indices.filter { document.events[it].restDurationUnits == null && document.events[it].frets.any { fret -> fret != null && fret >= 0 } }
     if (noteEvents.isEmpty()) return null
@@ -217,8 +257,6 @@ private object DesktopMidiPlayback {
     private var output: DesktopMidiOutput? = null
     private val channelByPartId: MutableMap<String, Int> = mutableMapOf()
     private val programByPartId: MutableMap<String, Int> = mutableMapOf()
-
-    private data class ScheduledSlot(val eventIndex: Int, val startTick: Long, val endTick: Long)
 
     @Synchronized
     fun play(document: TabDocument, speedPercent: Int, onEvent: (Int?) -> Unit, eventRange: IntRange? = null, loopCount: Int = 0) {
@@ -243,7 +281,7 @@ private object DesktopMidiPlayback {
         // Parts have independent event lists. Schedule each from tick zero so a
         // guitar and bass line can have different note counts without truncation.
         val timelinePart = document.activePart
-        val schedules = document.parts.map(::schedulePart)
+        val schedules = document.parts.map(::scheduleMidiPart)
         val activePartIndex = document.parts.indexOfFirst { it.id == timelinePart.id }.coerceAtLeast(0)
         val activeSchedule = schedules[activePartIndex]
         val selectedSlots = eventRange?.let { range -> activeSchedule.filter { it.eventIndex in range } }
@@ -282,7 +320,7 @@ private object DesktopMidiPlayback {
                         val units = event.durationUnits.getOrNull(string)
                             ?: event.lengthCodes.getOrNull(string)?.let(::legacyDurationUnits)
                             ?: part.divisions.coerceAtLeast(1)
-                        val durationTicks = (units.toDouble() * PPQ / part.divisions.coerceAtLeast(1)).toLong().coerceAtLeast(1L)
+                        val durationTicks = unitsToMidiTicks(units, part.divisions)
                         val noteStart = maxOf(slot.startTick, rangeStartTick) - rangeStartTick
                         val noteEnd = minOf(slot.startTick + durationTicks, rangeEndTick) - rangeStartTick
                         if (noteEnd > noteStart) {
@@ -350,25 +388,6 @@ private object DesktopMidiPlayback {
         }
         sequencer = nextSequencer
         nextSequencer.start()
-    }
-
-    private fun schedulePart(part: TabPart): List<ScheduledSlot> {
-        var tick = 0L
-        return playbackEventIndices(part.events).map { eventIndex ->
-            val event = part.events[eventIndex]
-            val duration = if (event.restDurationUnits != null) {
-                (event.restDurationUnits.toDouble() * PPQ / part.divisions.coerceAtLeast(1)).toLong().coerceAtLeast(1L)
-            } else {
-                event.frets.indices.mapNotNull { string ->
-                    if (event.frets[string] == null) return@mapNotNull null
-                    val units = event.durationUnits.getOrNull(string)
-                        ?: event.lengthCodes.getOrNull(string)?.let(::legacyDurationUnits)
-                        ?: part.divisions.coerceAtLeast(1)
-                    (units.toDouble() * PPQ / part.divisions.coerceAtLeast(1)).toLong().coerceAtLeast(1L)
-                }.maxOrNull() ?: PPQ.toLong()
-            }
-            ScheduledSlot(eventIndex, tick, tick + duration).also { tick += duration }
-        }
     }
 
     @Synchronized
@@ -439,19 +458,4 @@ private object DesktopMidiPlayback {
         track.add(MidiEvent(message, tick))
     }
 
-    private fun legacyDurationUnits(code: Int): Int = when (code) {
-        1 -> 1920
-        2 -> 2880
-        3 -> 960
-        4 -> 1440
-        5 -> 480
-        6 -> 720
-        7 -> 240
-        8 -> 360
-        9 -> 120
-        10 -> 180
-        11 -> 60
-        12 -> 90
-        else -> 480
-    }
 }
