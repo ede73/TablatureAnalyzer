@@ -29,16 +29,21 @@ android {
     }
     buildFeatures { compose = true }
 
-    if (uploadSigningValues.all { !it.isNullOrBlank() }) {
-        signingConfigs.create("releaseUpload") {
-            storeFile = file(uploadKeystorePath!!)
-            storeType = "PKCS12"
-            storePassword = uploadStorePassword
-            keyAlias = uploadKeyAlias
-            keyPassword = uploadKeyPassword
-        }
-        buildTypes.getByName("release") {
-            signingConfig = signingConfigs.getByName("releaseUpload")
+    buildTypes.getByName("release") {
+        isMinifyEnabled = true
+        isShrinkResources = true
+        proguardFiles(
+            getDefaultProguardFile("proguard-android-optimize.txt"),
+            "proguard-rules.pro"
+        )
+        if (uploadSigningValues.all { !it.isNullOrBlank() }) {
+            signingConfig = signingConfigs.create("releaseUpload") {
+                storeFile = file(uploadKeystorePath!!)
+                storeType = "PKCS12"
+                storePassword = uploadStorePassword
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPassword
+            }
         }
     }
 }

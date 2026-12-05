@@ -1,0 +1,201 @@
+name: Android Internal release
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Select an explicit operator action
+        type: choice
+        required: true
+        options:
+          - build_verify
+          - publish_artifact_internal
+          - build_and_publish_internal
+      source_ref:
+        description: Exact app source ref to build (must already be merged into main)
+        type: string
+        required: false
+        default: main
+      release_version_code:
+        description: Optional explicit positive Play version code (defaults to 1000000 + run_number)
+        type: string
+        required: false
+      artifact_run_id:
+        description: Earlier workflow run ID (required for publish_artifact_internal)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  release:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      contains(fromJSON(vars.TABANALYZER_ANDROID_RELEASE_ALLOWED_ACTORS || '[]'), github.actor) &&
+      contains(fromJSON(vars.TABANALYZER_ANDROID_RELEASE_ALLOWED_ACTORS || '[]'), github.triggering_actor)
+    runs-on: ubuntu-24.04
+    environment: android-internal-testing
+    concurrency:
+      group: tabanalyzer-play-internal-release
+      cancel-in-progress: false
+    timeout-minutes: 45
+    steps:
+      - name: Check release inputs
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          VERSION_CODE: ${{ inputs.release_version_code }}
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ "$OPERATION" == "build_verify" || "$OPERATION" == "build_and_publish_internal" ]]; then
+            [[ -n "$SOURCE_REF" ]] || { echo "Select an app source ref." >&2; exit 1; }
+            if [[ -n "$VERSION_CODE" ]]; then
+              [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "release_version_code must be a positive integer." >&2; exit 1; }
+            fi
+          fi
+          if [[ "$OPERATION" == "publish_artifact_internal" ]]; then
+            [[ "$ARTIFACT_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Enter the run ID of a prior build artifact." >&2; exit 1; }
+          fi
+
+      - name: Check out selected app source
+        if: ${{ inputs.operation == 'build_verify' || inputs.operation == 'build_and_publish_internal' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require selected source to be merged into main
+        if: ${{ inputs.operation == 'build_verify' || inputs.operation == 'build_and_publish_internal' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main --no-tags
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "source_ref must resolve to code already merged into main" >&2
+            exit 1
+          }
+
+      - name: Set up Java
+        if: ${{ inputs.operation == 'build_verify' || inputs.operation == 'build_and_publish_internal' }}
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        if: ${{ inputs.operation == 'build_verify' || inputs.operation == 'build_and_publish_internal' }}
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Build, sign, and verify AAB
+        if: ${{ inputs.operation == 'build_verify' || inputs.operation == 'build_and_publish_internal' }}
+        shell: bash
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.TABANALYZER_UPLOAD_KEYSTORE_BASE64 }}
+          TABANALYZER_UPLOAD_STORE_PASSWORD: ${{ secrets.TABANALYZER_UPLOAD_STORE_PASSWORD }}
+          TABANALYZER_UPLOAD_KEY_ALIAS: ${{ secrets.TABANALYZER_UPLOAD_KEY_ALIAS }}
+          TABANALYZER_UPLOAD_KEY_PASSWORD: ${{ secrets.TABANALYZER_UPLOAD_KEY_PASSWORD }}
+          VERSION_CODE_INPUT: ${{ inputs.release_version_code }}
+          RUN_NUMBER: ${{ github.run_number }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          [[ -n "$UPLOAD_KEYSTORE_BASE64" && -n "$TABANALYZER_UPLOAD_STORE_PASSWORD" && -n "$TABANALYZER_UPLOAD_KEY_ALIAS" && -n "$TABANALYZER_UPLOAD_KEY_PASSWORD" ]] || { echo "Upload signing secrets are incomplete." >&2; exit 1; }
+          VERSION_CODE="${VERSION_CODE_INPUT:-$((1000000 + RUN_NUMBER))}"
+          signing_dir="$(mktemp -d)"
+          trap 'rm -f "$signing_dir/upload-key.p12"; rmdir "$signing_dir"' EXIT
+          printf '%s' "$UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$signing_dir/upload-key.p12"
+          chmod 600 "$signing_dir/upload-key.p12"
+          export TABANALYZER_UPLOAD_KEYSTORE_PATH="$signing_dir/upload-key.p12"
+          ./gradlew --no-daemon :androidApp:bundleRelease \
+            "-PandroidVersionCode=$VERSION_CODE" \
+            "-PandroidVersionName=1.0.$RUN_NUMBER"
+          mkdir -p release-bundle
+          cp androidApp/build/outputs/bundle/release/androidApp-release.aab release-bundle/app-release.aab
+          jarsigner -verify release-bundle/app-release.aab
+          aab_sha256="$(sha256sum release-bundle/app-release.aab | cut -d ' ' -f 1)"
+          source_sha="$(git rev-parse HEAD)"
+          signer_fingerprint="$(keytool -printcert -jarfile release-bundle/app-release.aab | awk '/SHA256:/{gsub(":", "", $2); print toupper($2); exit}')"
+          [[ -n "$signer_fingerprint" ]] || { echo "Missing upload certificate fingerprint." >&2; exit 1; }
+          jq -n \
+            --arg workflow_run_id "$GITHUB_RUN_ID" \
+            --arg source_ref "$SOURCE_REF" \
+            --arg source_sha "$source_sha" \
+            --arg operation "$OPERATION" \
+            --arg aab_sha256 "$aab_sha256" \
+            --arg package_name "org.tablatureanalyzer" \
+            --arg signer_fingerprint "$signer_fingerprint" \
+            --arg target_sdk "36" \
+            --arg version_code "$VERSION_CODE" \
+            '{workflow_run_id:$workflow_run_id, source_ref:$source_ref, source_sha:$source_sha, operation:$operation, aab_sha256:$aab_sha256, signer_fingerprint:$signer_fingerprint, package_name:$package_name, target_sdk:($target_sdk|tonumber), version_code:($version_code|tonumber)}' \
+            > release-bundle/provenance.json
+
+      - name: Download exact earlier AAB artifact
+        if: ${{ inputs.operation == 'publish_artifact_internal' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: tabanalyzer-release
+          path: release-bundle
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify originating build run
+        if: ${{ inputs.operation == 'publish_artifact_internal' }}
+        shell: bash
+        env:
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN_ID")"
+          [[ "$(jq -r '.path' <<<"$run_json")" == ".github/workflows/android-release.yml" ]]
+          [[ "$(jq -r '.event' <<<"$run_json")" == "workflow_dispatch" ]]
+          [[ "$(jq -r '.status' <<<"$run_json")" == "completed" ]]
+          [[ "$(jq -r '.conclusion' <<<"$run_json")" == "success" ]]
+          [[ "$(jq -r '.id' <<<"$run_json")" == "$ARTIFACT_RUN_ID" ]]
+
+      - name: Verify selected AAB and provenance
+        if: ${{ inputs.operation == 'publish_artifact_internal' }}
+        shell: bash
+        env:
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+        run: |
+          set -euo pipefail
+          test -s release-bundle/app-release.aab
+          test -s release-bundle/provenance.json
+          expected="$(jq -r '.aab_sha256' release-bundle/provenance.json)"
+          actual="$(sha256sum release-bundle/app-release.aab | cut -d ' ' -f 1)"
+          [[ "$expected" == "$actual" ]] || { echo "AAB checksum does not match its recorded provenance." >&2; exit 1; }
+          [[ "$(jq -r '.workflow_run_id' release-bundle/provenance.json)" == "$ARTIFACT_RUN_ID" ]]
+          [[ "$(jq -r '.operation' release-bundle/provenance.json)" == "build_verify" || "$(jq -r '.operation' release-bundle/provenance.json)" == "build_and_publish_internal" ]]
+          [[ "$(jq -r '.package_name' release-bundle/provenance.json)" == "org.tablatureanalyzer" ]]
+          [[ "$(jq -r '.target_sdk' release-bundle/provenance.json)" == "36" ]]
+          jarsigner -verify release-bundle/app-release.aab
+          signer_fingerprint="$(keytool -printcert -jarfile release-bundle/app-release.aab | awk '/SHA256:/{gsub(":", "", $2); print toupper($2); exit}')"
+          [[ "$signer_fingerprint" == "$(jq -r '.signer_fingerprint' release-bundle/provenance.json)" ]]
+
+      - name: Save the signed AAB and provenance
+        if: ${{ inputs.operation == 'build_verify' || inputs.operation == 'build_and_publish_internal' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tabanalyzer-release
+          path: release-bundle/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish to Internal testing
+        if: ${{ inputs.operation == 'publish_artifact_internal' || inputs.operation == 'build_and_publish_internal' }}
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.TABANALYZER_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: org.tablatureanalyzer
+          releaseFiles: release-bundle/app-release.aab
+          track: internal
+          status: completed
